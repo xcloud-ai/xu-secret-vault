@@ -1157,6 +1157,18 @@ function normalizeColumnRules(value) {
   return rules;
 }
 
+// 弹窗内的点击/输入同样刷新「最后一次操作」；遮罩期间由 touchActivity 自行忽略
+const MODAL_ACTIVITY_EVENTS = ['pointerdown', 'keydown', 'input', 'scroll'];
+function trackModalActivity(modal, plugin) {
+  if (!modal || !plugin || typeof plugin.touchActivity !== 'function') return;
+  if (typeof modal.registerDomEvent !== 'function') return;
+  const el = modal.modalEl || modal.contentEl;
+  if (!el) return;
+  for (const type of MODAL_ACTIVITY_EVENTS) {
+    modal.registerDomEvent(el, type, () => plugin.touchActivity(), type === 'scroll' ? { capture: true } : undefined);
+  }
+}
+
 function normalizeBackgroundSeconds(value) {
   const seconds = Number(value);
   return BACKGROUND_LOCK_CHOICES.indexOf(seconds) >= 0 ? seconds : DEFAULT_BACKGROUND_LOCK_SECONDS;
@@ -1699,8 +1711,11 @@ class SecretVaultView extends ItemView {
 
   async onOpen() {
     this.registerDomEvent(this.containerEl, 'click', () => this.plugin.touchActivity());
+    this.registerDomEvent(this.containerEl, 'pointerdown', () => this.plugin.touchActivity());
     this.registerDomEvent(this.containerEl, 'keydown', () => this.plugin.touchActivity());
     this.registerDomEvent(this.containerEl, 'input', () => this.plugin.touchActivity());
+    // 滚动不冒泡：捕获阶段监听，内层表格/文件列表滚动同样算一次操作
+    this.registerDomEvent(this.containerEl, 'scroll', () => this.plugin.touchActivity(), { capture: true });
     // 已有解锁态面板时，新的面板一律以挂起态打开，必须重新验证，避免多面板共享会话
     const additionalPanel = this.plugin.isUnlocked() && this.plugin.openViews.size > 0;
     this.plugin.openViews.add(this);
@@ -2933,6 +2948,7 @@ class ChangePasswordModal extends Modal {
   }
 
   onOpen() {
+    trackModalActivity(this, this.plugin);
     const t = (key, params) => this.plugin.t(key, params);
     this.titleEl.setText(t('change_pw_title'));
     const current = this.contentEl.createEl('input', { cls: 'xsv-input', type: 'password' });
@@ -3025,6 +3041,7 @@ class RecoveryQuestionsModal extends Modal {
   }
 
   onOpen() {
+    trackModalActivity(this, this.plugin);
     const t = (key, params) => this.plugin.t(key, params);
     this.titleEl.setText(t('recovery_title'));
     this.contentEl.createEl('p', { cls: 'xsv-desc', text: t('recovery_desc') });
@@ -3087,6 +3104,7 @@ class ForgotPasswordModal extends Modal {
   }
 
   onOpen() {
+    trackModalActivity(this, this.plugin);
     this.render();
   }
 
@@ -3238,6 +3256,7 @@ class FileFormModal extends Modal {
   }
 
   onOpen() {
+    trackModalActivity(this, this.plugin);
     const t = (key, params) => this.plugin.t(key, params);
     const renaming = this.options.mode === 'rename';
     const file = this.options.file || null;
@@ -3344,6 +3363,9 @@ class XUSecretVault extends Plugin {
   hiddenAt = 0;
   hiddenAtWall = 0;
   idleDeadlineWall = 0;
+  // 「最后一次操作」双时钟：失焦倒计时按已闲置时长扣减，而不是从失焦重新起算
+  lastActivityAt = 0;
+  lastActivityAtWall = 0;
   countdownDeadline = 0;
   countdownDeadlineWall = 0;
   countdownSeconds = 0;
@@ -6546,17 +6568,41 @@ class XUSecretVault extends Plugin {
     if (!this.isUnlocked()) {
       this.idleDeadline = 0;
       this.idleDeadlineWall = 0;
+      this.lastActivityAt = 0;
+      this.lastActivityAtWall = 0;
       return;
     }
+    const now = this.nowMs();
+    const nowWall = Date.now();
+    this.lastActivityAt = now;
+    this.lastActivityAtWall = nowWall;
     const minutes = Math.max(1, Number(this.settings.autoLockMinutes) || 15);
     const span = minutes * 60000;
     // 单调钟防系统时间回拨，墙钟防合盖休眠（performance.now 在休眠期间不前进）
-    this.idleDeadline = this.nowMs() + span;
-    this.idleDeadlineWall = Date.now() + span;
+    this.idleDeadline = now + span;
+    this.idleDeadlineWall = nowWall + span;
   }
 
+  // 已闲置时长：双时钟取大，合盖唤醒后按真实经过时间判定
+  getIdleElapsedMs() {
+    return Math.max(
+      this.lastActivityAt ? this.nowMs() - this.lastActivityAt : 0,
+      this.lastActivityAtWall ? Date.now() - this.lastActivityAtWall : 0
+    );
+  }
+
+  // 失焦后剩余时间 = 设定值 − 已闲置时长；≤0 表示已超时，应立即锁定
+  getBlurRemainingMs() {
+    const seconds = this.getBackgroundLockSeconds();
+    if (seconds <= 0) return 0;
+    return seconds * 1000 - this.getIdleElapsedMs();
+  }
+
+  // 遮罩期间的操作不算活动，避免倒计时被反复重置；重验主密码是独立流程
   touchActivity() {
-    if (this.isUnlocked()) this.resetIdleTimer();
+    if (!this.isUnlocked()) return;
+    if (this.suspended) return;
+    this.resetIdleTimer();
   }
 
   // 后台超过阈值：直接锁定并清屏
@@ -6601,12 +6647,16 @@ class XUSecretVault extends Plugin {
   }
 
   startCountdown(seconds) {
+    this.startCountdownMs(seconds * 1000);
+  }
+
+  // 以毫秒起算，保留「已闲置多久」扣减后的真实剩余，不重新给满设定值
+  startCountdownMs(remainingMs) {
     this.stopCountdown();
-    if (seconds <= 0) return;
-    const span = seconds * 1000;
-    this.countdownSeconds = seconds;
-    this.countdownDeadline = this.nowMs() + span;
-    this.countdownDeadlineWall = Date.now() + span;
+    if (remainingMs <= 0) return;
+    this.countdownSeconds = Math.ceil(remainingMs / 1000);
+    this.countdownDeadline = this.nowMs() + remainingMs;
+    this.countdownDeadlineWall = Date.now() + remainingMs;
     this.countdownTimer = globalThis.setInterval(() => this.tickCountdown(), 1000);
   }
 
@@ -6662,17 +6712,24 @@ class XUSecretVault extends Plugin {
     if (this.suspended && this.suspendReason === 'panel' && nextReason === 'background') return;
     this.suspended = true;
     this.suspendReason = nextReason;
-    const seconds = nextReason === 'panel' ? 0 : this.getBackgroundLockSeconds();
-    if (seconds <= 0) {
-      // 立即 = 原来的严格行为：不保留会话，回来必须重输主密码
-      if (nextReason !== 'panel') {
+    if (nextReason === 'panel') {
+      this.stopCountdown();
+    } else {
+      const seconds = this.getBackgroundLockSeconds();
+      if (seconds <= 0) {
+        // 立即 = 原来的严格行为：不保留会话，回来必须重输主密码
         this.lock();
         new Notice(this.t('notice_locked_done'), 3000);
         return;
       }
-      this.stopCountdown();
-    } else {
-      this.startCountdown(seconds);
+      const remaining = this.getBlurRemainingMs();
+      if (remaining <= 0) {
+        // 失焦前已闲置超过设定值：立刻锁定，不再给倒计时
+        this.lock();
+        new Notice(this.t('notice_countdown_locked'), 6000);
+        return;
+      }
+      this.startCountdownMs(remaining);
     }
     this.clearViewScreens();
     this.maskAllViews();
@@ -6687,7 +6744,7 @@ class XUSecretVault extends Plugin {
     this.hiddenAtWall = 0;
     this.stopCountdown();
     this.unmaskAllViews();
-    this.resetIdleTimer();
+    // 回到前台不算一次操作：沿用同一条闲置时间轴，不重新给满倒计时/空闲时长
     this.refreshViews();
   }
 

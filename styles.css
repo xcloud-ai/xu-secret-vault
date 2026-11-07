@@ -1,74 +1,112 @@
+/* ---------------- 0.5.1 排版基线 ----------------
+   字号/间距/控件高度统一成一套变量；只叠加 Obsidian CSS 变量，不写死颜色 */
+.xsv-view,
+.xsv-page,
+.xsv-mask,
+.xsv-mask-card {
+  --xsv-fs-2xs: 0.72em;
+  --xsv-fs-xs: 0.8em;
+  --xsv-fs-sm: 0.88em;
+  --xsv-fs-md: 0.95em;
+  --xsv-fs-lg: 1.08em;
+  --xsv-fs-xl: 1.35em;
+  --xsv-fs-2xl: 1.6em;
+  --xsv-sp-1: 4px;
+  --xsv-sp-2: 6px;
+  --xsv-sp-3: 8px;
+  --xsv-sp-4: 12px;
+  --xsv-sp-5: 16px;
+  --xsv-sp-6: 24px;
+  --xsv-sp-7: 32px;
+  --xsv-control-h: 30px;
+  --xsv-row-h: 30px;
+  --xsv-radius: 6px;
+}
+
 .xsv-view {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 4px 2px 12px;
+  gap: var(--xsv-sp-3);
+  padding: var(--xsv-sp-3) 2px var(--xsv-sp-5);
 }
 
 .xsv-header {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--xsv-sp-3);
 }
 
 .xsv-header-text {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--xsv-sp-1);
   min-width: 0;
 }
 
 .xsv-title {
-  font-size: 1.05em;
+  font-size: var(--xsv-fs-lg);
   font-weight: 600;
   color: var(--text-normal);
+  line-height: 1.35;
 }
 
 .xsv-subtitle {
-  font-size: 0.82em;
+  font-size: var(--xsv-fs-sm);
   color: var(--text-muted);
+  line-height: 1.5;
 }
 
 .xsv-desc {
-  font-size: 0.88em;
-  line-height: 1.5;
+  font-size: var(--xsv-fs-md);
+  line-height: 1.6;
   color: var(--text-muted);
 }
 
 .xsv-hint {
-  font-size: 0.78em;
-  line-height: 1.45;
+  font-size: var(--xsv-fs-xs);
+  line-height: 1.55;
   color: var(--text-faint);
   border-left: 2px solid var(--background-modifier-border);
-  padding-left: 8px;
+  padding-left: var(--xsv-sp-3);
 }
 
 .xsv-field {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--xsv-sp-2);
 }
 
 .xsv-label {
-  font-size: 0.84em;
+  font-size: var(--xsv-fs-sm);
   color: var(--text-muted);
 }
 
 .xsv-input {
   width: 100%;
   box-sizing: border-box;
-  padding: 6px 8px;
-  font-size: 0.9em;
+  min-height: var(--xsv-control-h);
+  padding: var(--xsv-sp-2) 10px;
+  font-size: var(--xsv-fs-md);
   color: var(--text-normal);
   background: var(--background-primary);
   border: 1px solid var(--background-modifier-border);
-  border-radius: 6px;
+  border-radius: var(--xsv-radius);
+}
+
+.xsv-input:hover {
+  border-color: var(--background-modifier-border-hover);
 }
 
 .xsv-input:focus {
   outline: none;
   border-color: var(--interactive-accent);
+}
+
+.xsv-input:disabled {
+  opacity: 0.55;
+  cursor: default;
+  background: var(--background-secondary);
 }
 
 .xsv-textarea {
@@ -79,15 +117,15 @@
 }
 
 .xsv-error {
-  font-size: 0.84em;
-  line-height: 1.45;
+  font-size: var(--xsv-fs-sm);
+  line-height: 1.5;
   color: var(--text-error);
 }
 
 .xsv-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--xsv-sp-3);
   justify-content: flex-end;
 }
 
@@ -96,21 +134,32 @@
 }
 
 .xsv-btn {
-  padding: 4px 12px;
-  font-size: 0.86em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--xsv-sp-2);
+  min-height: var(--xsv-control-h);
+  padding: 0 14px;
+  font-size: var(--xsv-fs-sm);
   color: var(--text-normal);
   background: var(--interactive-normal);
   border: 1px solid var(--background-modifier-border);
-  border-radius: 6px;
+  border-radius: var(--xsv-radius);
   cursor: pointer;
+  transition: background-color 120ms ease-out, border-color 120ms ease-out;
 }
 
 .xsv-btn:hover {
   background: var(--interactive-hover);
 }
 
+.xsv-btn:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 1px;
+}
+
 .xsv-btn:disabled {
-  opacity: 0.6;
+  opacity: 0.55;
   cursor: default;
 }
 
@@ -125,8 +174,9 @@
 }
 
 .xsv-btn-small {
-  padding: 2px 8px;
-  font-size: 0.8em;
+  min-height: 24px;
+  padding: 0 10px;
+  font-size: var(--xsv-fs-xs);
 }
 
 .xsv-btn-danger {
@@ -135,8 +185,9 @@
 }
 
 .xsv-empty {
-  padding: 14px 8px;
-  font-size: 0.86em;
+  padding: var(--xsv-sp-6) var(--xsv-sp-4);
+  font-size: var(--xsv-fs-md);
+  line-height: 1.6;
   color: var(--text-faint);
   text-align: center;
 }
@@ -144,11 +195,12 @@
 .xsv-conflict-banner {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 8px 10px;
+  gap: var(--xsv-sp-3);
+  padding: var(--xsv-sp-3) var(--xsv-sp-4);
   background: var(--background-secondary);
-  border: 1px solid var(--text-error);
-  border-radius: 8px;
+  border: 1px solid var(--background-modifier-border);
+  border-left: 3px solid var(--text-error);
+  border-radius: var(--xsv-radius);
 }
 
 .xsv-mask {
@@ -158,20 +210,20 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 24px;
+  padding: var(--xsv-sp-6);
   background: var(--background-primary);
 }
 
 .xsv-mask-card {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--xsv-sp-4);
   width: 100%;
-  max-width: 320px;
-  padding: 20px;
+  max-width: 340px;
+  padding: var(--xsv-sp-6);
   background: var(--background-secondary);
   border: 1px solid var(--background-modifier-border);
-  border-radius: 10px;
+  border-radius: 12px;
   box-shadow: var(--shadow-s);
 }
 
@@ -181,71 +233,88 @@
 
 /* 整页视图：宽内容区、可读字号，不使用侧栏的紧凑尺寸 */
 .xsv-page {
-  max-width: 1040px;
+  max-width: 1080px;
   margin: 0 auto;
-  padding: 28px 32px 44px;
+  padding: 32px 40px 56px;
   font-size: 15px;
   line-height: 1.6;
 }
 
 .xsv-page .xsv-title {
-  font-size: 1.6em;
-  line-height: 1.3;
+  font-size: var(--xsv-fs-2xl);
+  line-height: 1.25;
 }
 
-.xsv-page .xsv-subtitle,
-.xsv-page .xsv-desc,
+.xsv-page .xsv-subtitle {
+  font-size: var(--xsv-fs-md);
+  line-height: 1.5;
+}
+
+.xsv-page .xsv-desc {
+  font-size: 1em;
+  line-height: 1.7;
+}
+
 .xsv-page .xsv-hint {
-  font-size: 0.98em;
-  line-height: 1.65;
+  font-size: 0.9em;
+  line-height: 1.6;
 }
 
 .xsv-page-card {
-  max-width: 460px;
+  max-width: 480px;
   margin: 8vh auto 0;
-  padding: 26px 28px;
+  padding: 32px 28px;
   background: var(--background-primary);
   border: 1px solid var(--background-modifier-border);
   border-radius: 12px;
-  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.12);
+  box-shadow: var(--shadow-s);
   display: flex;
   flex-direction: column;
+  gap: var(--xsv-sp-4);
 }
 
 .xsv-page .xsv-note-editor {
   min-height: 46vh;
-  font-size: 0.95em;
+  font-size: var(--xsv-fs-md);
 }
 
 .xsv-table-wrap {
   width: 100%;
+  max-width: 100%;
   overflow-x: auto;
+  padding-bottom: 2px;
 }
 
 .xsv-page .xsv-md-table {
-  font-size: 0.95em;
+  font-size: var(--xsv-fs-md);
 }
 
 .xsv-cell-copy {
   cursor: pointer;
+  transition: background-color 120ms ease-out;
 }
 
 .xsv-cell-copy:hover {
   background: var(--background-modifier-hover);
 }
 
+.xsv-cell-copy:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: -2px;
+}
+
 .xsv-note-guide {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 12px;
+  gap: var(--xsv-sp-3);
+  padding: var(--xsv-sp-4);
   background: var(--background-secondary);
   border: 1px dashed var(--background-modifier-border);
-  border-radius: 8px;
+  border-radius: var(--xsv-radius);
 }
 
 .xsv-note-guide-title {
-  font-size: 0.96em;
+  font-size: var(--xsv-fs-md);
   font-weight: 600;
   color: var(--text-normal);
 }
@@ -254,47 +323,54 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  font-size: 0.82em;
+  gap: var(--xsv-sp-2);
+  font-size: var(--xsv-fs-xs);
 }
 
 .xsv-ref-missing-hint {
   color: var(--text-muted);
-  font-size: 0.82em;
+  font-size: var(--xsv-fs-xs);
 }
 
 .xsv-sample-choice {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 8px;
+  gap: var(--xsv-sp-2);
+  padding: var(--xsv-sp-3);
   background: var(--background-secondary);
   border: 1px solid var(--background-modifier-border);
-  border-radius: 8px;
+  border-radius: var(--xsv-radius);
 }
 
 .xsv-notes {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--xsv-sp-3);
 }
 
 .xsv-note-list {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
-  padding-bottom: 4px;
+  gap: var(--xsv-sp-2);
+  padding-bottom: var(--xsv-sp-3);
   border-bottom: 1px solid var(--background-modifier-border);
 }
 
 .xsv-note-tab {
-  padding: 2px 8px;
-  font-size: 0.8em;
+  padding: var(--xsv-sp-1) var(--xsv-sp-4);
+  font-size: var(--xsv-fs-xs);
+  line-height: 1.4;
   color: var(--text-muted);
   background: var(--background-secondary);
   border: 1px solid var(--background-modifier-border);
-  border-radius: 10px;
+  border-radius: 999px;
   cursor: pointer;
+  transition: background-color 120ms ease-out, color 120ms ease-out;
+}
+
+.xsv-note-tab:hover {
+  color: var(--text-normal);
+  background: var(--background-modifier-hover);
 }
 
 .xsv-note-tab-active {
@@ -307,35 +383,36 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--xsv-sp-3);
 }
 
 .xsv-note-title {
-  font-size: 1em;
+  font-size: var(--xsv-fs-lg);
   font-weight: 600;
+  line-height: 1.4;
   color: var(--text-normal);
   word-break: break-word;
 }
 
 .xsv-note-body {
-  font-size: 0.88em;
-  line-height: 1.55;
+  font-size: var(--xsv-fs-md);
+  line-height: 1.65;
   color: var(--text-normal);
   word-break: break-word;
 }
 
 .xsv-note-editor {
   width: 100%;
-  min-height: 220px;
+  min-height: 240px;
   box-sizing: border-box;
-  padding: 8px;
+  padding: 10px 12px;
   font-family: var(--font-monospace);
-  font-size: 0.86em;
-  line-height: 1.5;
+  font-size: 0.9em;
+  line-height: 1.6;
   color: var(--text-normal);
   background: var(--background-primary);
   border: 1px solid var(--background-modifier-border);
-  border-radius: 6px;
+  border-radius: var(--xsv-radius);
   resize: vertical;
 }
 
@@ -347,19 +424,34 @@
 .xsv-md-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 0.86em;
+  font-size: 0.92em;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
 }
 
 .xsv-md-table th,
 .xsv-md-table td {
-  padding: 4px 8px;
+  padding: var(--xsv-sp-3) 10px;
   border: 1px solid var(--background-modifier-border);
   word-break: break-word;
+  overflow-wrap: anywhere;
+  vertical-align: top;
 }
 
 .xsv-md-table th {
   font-weight: 600;
+  color: var(--text-normal);
   background: var(--background-secondary);
+  border-bottom: 2px solid var(--background-modifier-border);
+  text-align: left;
+}
+
+.xsv-md-table tbody tr:nth-child(even) td {
+  background: var(--background-secondary-alt, var(--background-secondary));
+}
+
+.xsv-md-table tbody tr:hover td {
+  background: var(--background-modifier-hover);
 }
 
 /* 密文列：掩码、眼睛按钮与表格说明 */
@@ -373,15 +465,21 @@
 }
 
 .xsv-eye-btn {
-  margin-left: 8px;
-  padding: 0 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+  margin-left: var(--xsv-sp-3);
+  padding: 0;
   font-size: 0.92em;
-  line-height: 1.3;
+  line-height: 1;
   background: transparent;
   border: none;
-  border-radius: 4px;
+  border-radius: var(--xsv-sp-1);
   cursor: pointer;
   opacity: 0.7;
+  transition: opacity 120ms ease-out, background-color 120ms ease-out;
 }
 
 .xsv-eye-btn:hover,
@@ -390,10 +488,16 @@
   background: var(--background-modifier-hover);
 }
 
+.xsv-eye-btn:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 1px;
+  opacity: 1;
+}
+
 .xsv-sensitive-note {
-  margin-top: 6px;
-  font-size: 0.82em;
-  line-height: 1.5;
+  margin-top: var(--xsv-sp-2);
+  font-size: var(--xsv-fs-xs);
+  line-height: 1.55;
   color: var(--text-faint);
 }
 
@@ -413,17 +517,17 @@
 .xsv-rule-editor {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--xsv-sp-3);
   flex: 0 0 100%;
   width: 100%;
-  margin-top: 8px;
+  margin-top: var(--xsv-sp-3);
 }
 
 .xsv-rule-row {
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   min-width: 0;
 }
 
@@ -431,12 +535,13 @@
   flex: 1 1 auto;
   min-width: 0;
   max-width: none;
-  padding: 4px 8px;
-  font-size: 0.9em;
+  min-height: var(--xsv-control-h);
+  padding: var(--xsv-sp-2) 10px;
+  font-size: var(--xsv-fs-md);
   color: var(--text-normal);
   background: var(--background-primary);
   border: 1px solid var(--background-modifier-border);
-  border-radius: 6px;
+  border-radius: var(--xsv-radius);
 }
 
 .xsv-rule-name:focus {
@@ -450,18 +555,21 @@
   width: 96px;
   max-width: 96px;
   min-width: 96px;
-  padding: 4px 6px;
-  font-size: 0.84em;
+  min-height: var(--xsv-control-h);
+  padding: var(--xsv-sp-2) var(--xsv-sp-2);
+  font-size: var(--xsv-fs-xs);
 }
 
 .xsv-rule-remove {
-  padding: 2px 8px;
-  font-size: 0.95em;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0 var(--xsv-sp-2);
+  font-size: var(--xsv-fs-md);
   line-height: 1.4;
   color: var(--text-muted);
   background: transparent;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: var(--xsv-radius);
   cursor: pointer;
 }
 
@@ -473,15 +581,15 @@
 .xsv-rule-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 4px;
+  gap: 10px;
+  margin-top: var(--xsv-sp-3);
 }
 
 .xsv-modal-actions {
   display: flex;
   justify-content: flex-end;
-  gap: 8px;
-  margin-top: 14px;
+  gap: 10px;
+  margin-top: 20px;
 }
 
 .xsv-btn-danger {
@@ -495,17 +603,17 @@
 .xsv-layout {
   display: flex;
   align-items: stretch;
-  gap: 14px;
+  gap: 18px;
   min-height: 0;
 }
 
 .xsv-file-panel {
-  flex: 0 0 210px;
-  max-width: 210px;
+  flex: 0 0 224px;
+  max-width: 224px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding-right: 10px;
+  gap: var(--xsv-sp-3);
+  padding-right: 14px;
   border-right: 1px solid var(--background-modifier-border);
   overflow-y: auto;
 }
@@ -514,23 +622,27 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: var(--xsv-sp-2);
+  padding-bottom: var(--xsv-sp-2);
+  border-bottom: 1px solid var(--background-modifier-border);
 }
 
 .xsv-file-panel-title {
-  font-size: 0.9em;
+  font-size: var(--xsv-fs-md);
   font-weight: 600;
   color: var(--text-normal);
 }
 
 .xsv-file-loading {
+  padding: var(--xsv-sp-3) var(--xsv-sp-1);
+  font-size: var(--xsv-fs-xs);
   color: var(--text-accent);
 }
 
 .xsv-file-list {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
 }
 
 .xsv-group-header {
@@ -538,35 +650,48 @@
   border: none;
   background: transparent;
   box-shadow: none;
-  padding: 4px 2px;
+  padding: var(--xsv-sp-2) var(--xsv-sp-1);
   text-align: left;
-  font-size: 0.78em;
+  font-size: var(--xsv-fs-xs);
+  font-weight: 600;
+  letter-spacing: 0.02em;
   color: var(--text-muted);
+  border-radius: var(--xsv-sp-1);
   cursor: pointer;
 }
 
 .xsv-group-header:hover {
   color: var(--text-normal);
+  background: var(--background-modifier-hover);
 }
 
 .xsv-group-body {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding-left: 4px;
+  gap: 3px;
+  padding-left: 10px;
+  border-left: 1px solid var(--background-modifier-border);
+  margin-left: 2px;
 }
 
 .xsv-file-item {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 4px 6px;
+  gap: var(--xsv-sp-2);
+  min-height: var(--xsv-row-h);
+  padding: var(--xsv-sp-1) var(--xsv-sp-3);
   border-radius: var(--radius-s);
   cursor: pointer;
+  transition: background-color 120ms ease-out;
 }
 
 .xsv-file-item:hover {
   background: var(--background-modifier-hover);
+}
+
+.xsv-file-item:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: -2px;
 }
 
 .xsv-file-item-active {
@@ -580,7 +705,8 @@
 }
 
 .xsv-file-name {
-  font-size: 0.86em;
+  font-size: 0.9em;
+  line-height: 1.4;
   color: var(--text-normal);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -588,7 +714,8 @@
 }
 
 .xsv-file-meta {
-  font-size: 0.7em;
+  font-size: 0.75em;
+  line-height: 1.4;
   color: var(--text-faint);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -598,7 +725,7 @@
 .xsv-file-actions {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: var(--xsv-sp-1);
   flex: 0 0 auto;
 }
 
@@ -607,15 +734,23 @@
   border: none;
   background: transparent;
   box-shadow: none;
-  padding: 0 3px;
-  font-size: 0.82em;
-  line-height: 1.4;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  font-size: var(--xsv-fs-sm);
+  line-height: 1;
   color: var(--text-faint);
+  border-radius: var(--xsv-sp-1);
   cursor: pointer;
+  transition: color 120ms ease-out, background-color 120ms ease-out;
 }
 
 .xsv-icon-btn:hover {
   color: var(--text-normal);
+  background: var(--background-modifier-hover);
 }
 
 .xsv-note-panel {
@@ -626,7 +761,7 @@
 .xsv-file-form {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 10px;
 }
 
 .xsv-file-form .xsv-input {
@@ -635,6 +770,18 @@
 
 .xsv-file-plaintext-warn {
   color: var(--text-faint);
+}
+
+@media (max-width: 720px) {
+  .xsv-page {
+    padding: 24px 18px 40px;
+  }
+  .xsv-page .xsv-title {
+    font-size: var(--xsv-fs-xl);
+  }
+  .xsv-layout {
+    gap: 14px;
+  }
 }
 
 @media (max-width: 620px) {
@@ -652,6 +799,28 @@
   .xsv-file-item {
     flex-wrap: wrap;
   }
+  .xsv-actions {
+    justify-content: flex-start;
+  }
+  .xsv-md-table th,
+  .xsv-md-table td {
+    padding: var(--xsv-sp-2) var(--xsv-sp-3);
+  }
+}
+
+@media (max-width: 420px) {
+  .xsv-mask {
+    padding: var(--xsv-sp-4);
+  }
+  .xsv-mask-card {
+    padding: var(--xsv-sp-5) var(--xsv-sp-4);
+  }
+  .xsv-rule-row {
+    flex-wrap: wrap;
+  }
+  .xsv-rule-row .xsv-rule-select {
+    flex: 1 1 96px;
+  }
 }
 
 /* 0.5.0 密码强度估算器 */
@@ -660,18 +829,18 @@
 }
 
 .xsv-strength {
-  margin-top: 8px;
-  padding: 8px 10px;
+  margin-top: var(--xsv-sp-3);
+  padding: var(--xsv-sp-3) var(--xsv-sp-4);
   border: 1px solid var(--background-modifier-border);
-  border-radius: var(--radius-s);
+  border-radius: var(--xsv-radius);
   background: var(--background-secondary);
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--xsv-sp-2);
 }
 
 .xsv-strength-title {
-  font-size: 0.72em;
+  font-size: var(--xsv-fs-2xs);
   color: var(--text-faint);
   letter-spacing: 0.02em;
 }
@@ -680,11 +849,11 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--xsv-sp-3);
 }
 
 .xsv-strength-tier {
-  font-size: 0.78em;
+  font-size: 0.84em;
   font-weight: 600;
 }
 
@@ -731,25 +900,27 @@
 .xsv-strength-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 6px;
+  gap: var(--xsv-sp-3);
 }
 
 .xsv-strength-cell {
   display: flex;
   flex-direction: column;
-  gap: 1px;
-  padding: 4px 6px;
-  border-radius: var(--radius-s);
+  gap: 2px;
+  padding: var(--xsv-sp-2) var(--xsv-sp-3);
+  border-radius: var(--xsv-radius);
   background: var(--background-primary);
 }
 
 .xsv-strength-label {
-  font-size: 0.66em;
+  font-size: 0.7em;
+  line-height: 1.35;
   color: var(--text-faint);
 }
 
 .xsv-strength-value {
-  font-size: 0.8em;
+  font-size: 0.86em;
+  line-height: 1.4;
   font-variant-numeric: tabular-nums;
   color: var(--text-normal);
 }
@@ -762,16 +933,16 @@
 .xsv-question-list {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--xsv-sp-4);
 }
 
 .xsv-question-row {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 8px 10px;
+  gap: var(--xsv-sp-2);
+  padding: var(--xsv-sp-3) var(--xsv-sp-4);
   border: 1px solid var(--background-modifier-border);
-  border-radius: var(--radius-s);
+  border-radius: var(--xsv-radius);
   background: var(--background-secondary);
 }
 
@@ -788,9 +959,9 @@
   font-family: var(--font-monospace);
   font-size: 1.05em;
   letter-spacing: 0.12em;
-  padding: 12px 14px;
+  padding: var(--xsv-sp-4) var(--xsv-sp-5);
   border: 1px solid var(--background-modifier-border);
-  border-radius: var(--radius-s);
+  border-radius: var(--xsv-radius);
   background: var(--background-secondary);
   word-break: break-all;
   user-select: all;
@@ -801,22 +972,23 @@
 .xsv-batch-banner {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  margin-bottom: 10px;
-  padding: 8px 10px;
+  gap: var(--xsv-sp-2);
+  margin-bottom: var(--xsv-sp-4);
+  padding: var(--xsv-sp-3) var(--xsv-sp-4);
   border: 1px solid var(--background-modifier-border);
   border-left: 3px solid var(--interactive-accent);
-  border-radius: var(--radius-s);
+  border-radius: var(--xsv-radius);
   background: var(--background-secondary);
 }
 
 .xsv-batch-title {
-  font-size: 0.82em;
+  font-size: var(--xsv-fs-sm);
   font-weight: 600;
   color: var(--text-normal);
 }
 
 .xsv-batch-progress {
+  font-size: var(--xsv-fs-xs);
   font-variant-numeric: tabular-nums;
   color: var(--text-muted);
 }
@@ -827,21 +999,22 @@
 }
 
 .xsv-setup-step-title {
-  font-size: 0.86em;
+  font-size: var(--xsv-fs-md);
   font-weight: 600;
-  margin-bottom: 4px;
+  margin-bottom: var(--xsv-sp-2);
 }
 
 .xsv-mode-row {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  margin: 6px 0;
+  gap: var(--xsv-sp-3);
+  margin: 10px 0;
 }
 
 .xsv-mode-row label {
   display: flex;
   align-items: flex-start;
-  gap: 6px;
-  font-size: 0.8em;
+  gap: var(--xsv-sp-2);
+  font-size: var(--xsv-fs-sm);
+  line-height: 1.5;
 }

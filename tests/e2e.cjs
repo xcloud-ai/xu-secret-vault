@@ -1365,6 +1365,55 @@ try {
   ok(view.masked === false && String(textOf(view.contentEl)).indexOf('主密码') >= 0, '立即锁定后回到解锁界面');
   plugin.settings.backgroundLockSeconds = 30;
 
+  // 10b-2) 闲置计时：失焦倒计时从最后一次操作扣减，而不是从失焦重新起算
+  await unlockFresh(MASTER);
+  view.render();
+  const activityBefore = plugin.lastActivityAt;
+  plugin.touchActivity();
+  ok(plugin.lastActivityAt > activityBefore, '面板操作刷新最后活动时刻');
+  // 真实等待：设定 5 秒，操作后等 1.6 秒再失焦，剩余应约 3.4 秒
+  plugin.settings.backgroundLockSeconds = 5;
+  plugin.touchActivity();
+  await delay(1600);
+  windowStub.fire('blur');
+  ok(Math.abs(plugin.getCountdownRemaining() - 3400) < 800, '真实等待后失焦剩余秒数按闲置扣减');
+  windowStub.fire('focus');
+  plugin.settings.backgroundLockSeconds = 30;
+
+  // 模拟已闲置 25 秒后失焦：设定 30 秒 → 只剩 5 秒
+  await unlockFresh(MASTER);
+  view.render();
+  plugin.lastActivityAt = plugin.nowMs() - 25000;
+  plugin.lastActivityAtWall = Date.now() - 25000;
+  windowStub.fire('blur');
+  ok(plugin.suspended === true && view.masked === true, '闲置后失焦仍进入遮罩');
+  const remainingAfterIdle = plugin.getCountdownRemaining();
+  ok(Math.abs(remainingAfterIdle - 5000) < 500, '失焦剩余 = 设定 30 秒 − 已闲置 25 秒');
+  // 遮罩期间的操作不算活动，不能把倒计时反复重置
+  const maskedMark = plugin.lastActivityAt;
+  plugin.touchActivity();
+  ok(plugin.lastActivityAt === maskedMark, '遮罩期间操作不刷新活动时刻');
+  windowStub.fire('focus');
+  ok(view.masked === false, '未到点回前台解除遮罩');
+  ok(Math.abs(plugin.getBlurRemainingMs() - remainingAfterIdle) < 800, '回前台沿用同一闲置时间轴，不重新给满');
+  windowStub.fire('blur');
+  ok(Math.abs(plugin.getCountdownRemaining() - remainingAfterIdle) < 800, '再次失焦继续扣减，不给满 30 秒');
+  windowStub.fire('focus');
+
+  // 已闲置超过设定值：失焦立即锁定，不再给倒计时
+  await unlockFresh(MASTER);
+  view.render();
+  plugin.lastActivityAt = plugin.nowMs() - 40000;
+  plugin.lastActivityAtWall = Date.now() - 40000;
+  notices.length = 0;
+  windowStub.fire('blur');
+  ok(plugin.sessionKey === null, '闲置超过设定值后失焦立即锁定');
+  ok(plugin.getCountdownRemaining() === -1, '超时失焦不进入倒计时');
+  ok(notices.some((message) => message.indexOf('倒计时结束') >= 0), '超时失焦给出锁定提示');
+  plugin.settings.backgroundLockSeconds = 30;
+  await unlockFresh(MASTER);
+  view.render();
+
   // 10c) 重验连续错误：复用失败计数与指数退避，退避期间不做 KDF
   await unlockFresh(MASTER);
   view.render();
