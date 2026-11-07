@@ -3,7 +3,8 @@
 .xsv-view,
 .xsv-page,
 .xsv-mask,
-.xsv-mask-card {
+.xsv-mask-card,
+.xsv-settings {
   --xsv-fs-2xs: 0.72em;
   --xsv-fs-xs: 0.8em;
   --xsv-fs-sm: 0.88em;
@@ -508,8 +509,113 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* 设置页：与主界面同一套刻度；分组用间距分隔，不靠字号堆叠 */
+.xsv-settings {
+  padding-top: var(--xsv-sp-4);
+}
+
+.xsv-settings .setting-group {
+  margin: 0 0 var(--xsv-sp-6);
+}
+
+.xsv-settings .setting-group:last-child {
+  margin-bottom: var(--xsv-sp-4);
+}
+
+.xsv-settings .setting-group-heading {
+  margin: 0 0 var(--xsv-sp-1);
+  padding-bottom: var(--xsv-sp-2);
+  font-size: var(--xsv-fs-sm);
+  font-weight: 600;
+  line-height: 1.45;
+  letter-spacing: 0.02em;
+  color: var(--text-muted);
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.xsv-settings .setting-item {
+  padding: var(--xsv-sp-4) 0;
+  gap: var(--xsv-sp-4);
+  border-top: none;
+  align-items: center;
+}
+
+.xsv-settings .setting-item:first-child {
+  padding-top: 0;
+}
+
+.xsv-settings .setting-item-info {
+  min-width: 0;
+}
+
+.xsv-settings .setting-item-name {
+  font-size: var(--xsv-fs-md);
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.xsv-settings .setting-item-description {
+  margin-top: var(--xsv-sp-1);
+  font-size: var(--xsv-fs-xs);
+  line-height: 1.55;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.xsv-settings .setting-item-control {
+  flex: 0 0 auto;
+  align-items: center;
+  align-self: center;
+  gap: var(--xsv-sp-2);
+  flex-wrap: nowrap;
+}
+
+.xsv-settings .setting-item-control select.dropdown,
+.xsv-settings .setting-item-control input[type='text'],
+.xsv-settings .setting-item-control input[type='search'],
+.xsv-settings .setting-item-control button {
+  min-height: var(--xsv-control-h);
+  height: var(--xsv-control-h);
+  padding: 0 var(--xsv-sp-3);
+  font-size: var(--xsv-fs-sm);
+  border-radius: var(--xsv-radius);
+}
+
+.xsv-settings .setting-item-control input[type='range'] {
+  min-height: var(--xsv-control-h);
+  align-self: center;
+}
+
+/* 危险操作：左侧细线 + 次级底，区分层级但不使用高饱和色 */
+.xsv-settings .xsv-setting-danger {
+  padding-left: var(--xsv-sp-4);
+  background: var(--background-secondary);
+  border-left: 2px solid var(--text-error);
+  border-radius: var(--xsv-radius);
+}
+
+.xsv-settings .xsv-setting-danger .setting-item-name {
+  color: var(--text-normal);
+}
+
+/* 整行铺开的编辑器（列显示规则） */
+.xsv-settings .xsv-setting-wide {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--xsv-sp-3);
+}
+
+.xsv-settings .xsv-setting-wide .setting-item-info {
+  width: 100%;
+}
+
+.xsv-settings .xsv-setting-wide .setting-item-control {
+  display: block;
+  width: 100%;
+}
+
 /* 设置页：列显示规则动态行 */
-.setting-item:has(> .xsv-rule-editor) {
+.xsv-settings .setting-item:has(> .xsv-rule-editor) {
   flex-wrap: wrap;
   align-items: flex-start;
 }
@@ -527,7 +633,7 @@
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
-  gap: 10px;
+  gap: var(--xsv-sp-3);
   min-width: 0;
 }
 
@@ -551,21 +657,24 @@
 
 /* 下拉固定窄宽：列名输入占主要宽度，窄屏时输入框先收缩而不是整行换行 */
 .xsv-rule-row .xsv-rule-select {
-  flex: 0 0 96px;
-  width: 96px;
-  max-width: 96px;
-  min-width: 96px;
+  flex: 0 0 104px;
+  width: 104px;
+  max-width: 104px;
+  min-width: 104px;
   min-height: var(--xsv-control-h);
-  padding: var(--xsv-sp-2) var(--xsv-sp-2);
-  font-size: var(--xsv-fs-xs);
+  height: var(--xsv-control-h);
+  padding: 0 var(--xsv-sp-2);
+  font-size: var(--xsv-fs-sm);
 }
 
 .xsv-rule-remove {
-  min-width: 28px;
-  min-height: 28px;
-  padding: 0 var(--xsv-sp-2);
+  flex: 0 0 36px;
+  min-width: 36px;
+  min-height: var(--xsv-control-h);
+  height: var(--xsv-control-h);
+  padding: 0;
   font-size: var(--xsv-fs-md);
-  line-height: 1.4;
+  line-height: 1;
   color: var(--text-muted);
   background: transparent;
   border: 1px solid transparent;
@@ -785,6 +894,31 @@
 }
 
 @media (max-width: 620px) {
+  /* 设置页：说明与控件改为上下排列，避免长说明被控件挤出换行 */
+  .xsv-settings .setting-item {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--xsv-sp-3);
+  }
+  .xsv-settings .setting-item-control {
+    justify-content: flex-start;
+    align-self: flex-start;
+  }
+  .xsv-settings .xsv-setting-wide .setting-item-control {
+    align-self: stretch;
+  }
+  .xsv-settings .xsv-rule-row {
+    flex-wrap: nowrap;
+  }
+  .xsv-settings .xsv-rule-row .xsv-rule-name {
+    flex: 1 1 0;
+  }
+  .xsv-settings .xsv-rule-row .xsv-rule-select {
+    flex: 0 0 96px;
+    width: 96px;
+    max-width: 96px;
+    min-width: 96px;
+  }
   .xsv-layout {
     flex-direction: column;
   }
@@ -814,12 +948,6 @@
   }
   .xsv-mask-card {
     padding: var(--xsv-sp-5) var(--xsv-sp-4);
-  }
-  .xsv-rule-row {
-    flex-wrap: wrap;
-  }
-  .xsv-rule-row .xsv-rule-select {
-    flex: 1 1 96px;
   }
 }
 

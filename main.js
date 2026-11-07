@@ -5,10 +5,8 @@ const { ItemView, Modal, Notice, Plugin, PluginSettingTab, Setting } = require('
 
 const PLUGIN_ID = 'xu-secret-vault';
 const VIEW_TYPE = 'xu-secret-vault-page';
-const LEGACY_VIEW_TYPE = 'xu-secret-vault-view';
 const REPO_URL = 'https://github.com/xcloud-ai/xu-secret-vault';
-const DEFAULT_VAULT_PATH = 'xu-secrets.enc';
-// 0.4.0 起：默认存储目录与默认文件名；旧的 <vault>/xu-secrets.enc 作为兼容文件继续可用
+// 默认存储目录与默认文件名
 const DEFAULT_VAULT_DIR = 'xu-secrets';
 const DEFAULT_FILE_NAME = '我的密钥';
 const FILE_NAME_MAX = 64;
@@ -17,16 +15,12 @@ const GROUP_UNGROUPED = '';
 // 冲突副本不进入普通文件列表：它们是同一文件的只读快照
 const CONFLICT_COPY_RE = /\.conflict-[0-9]{8}-[0-9]{6}(?:-[0-9]+)?\.enc$/i;
 const FORMAT_VERSION = 3;
-const V2_FORMAT_VERSION = 2;
-const LEGACY_FORMAT_VERSION = 1;
 const KDF_ALGO = 'PBKDF2-SHA512';
 const KDF_HASH = 'SHA-512';
 const KDF_ITERATIONS = 600000;
 // 密保答案派生包裹密钥；恢复码是高熵随机值，迭代数可低一些
 const RECOVERY_KDF_ITERATIONS = 1000000;
 const RECOVERY_CODE_KDF_ITERATIONS = 100000;
-const AAD_PREFIX = 'xsv-aad-v2';
-const AAD_PREFIX_V1 = 'xsv-aad-v1';
 const AAD_PREFIX_V3 = 'xsv-aad-v3';
 const REVERIFY_MARKER = 'xsv-reverify-challenge-v3|';
 const CIPHER_ALGO = 'AES-256-GCM';
@@ -48,41 +42,14 @@ const COLUMN_RULE_NAME_MAX = 40;
 const COLUMN_RULE_MODES = ['plain', 'secret'];
 // 列显示规则默认是空表：不做任何按列名自动推断，所有单元格一律按原文显示。
 // 只有用户手动把某列设为「密文」才会遮挡；精确匹配 > 包含匹配 > 未命中按明文，名字大小写不敏感。
-// 0.3.1 的预置规则（8 密文 + 4 明文）：仅用于升级时识别，命中则视为未自定义并清空
-const LEGACY_DEFAULT_COLUMN_RULES = [
-  { name: '密码', mode: 'secret' },
-  { name: '口令', mode: 'secret' },
-  { name: 'password', mode: 'secret' },
-  { name: 'pwd', mode: 'secret' },
-  { name: 'token', mode: 'secret' },
-  { name: 'secret', mode: 'secret' },
-  { name: '密钥', mode: 'secret' },
-  { name: '私钥', mode: 'secret' },
-  { name: '名称', mode: 'plain' },
-  { name: '账号', mode: 'plain' },
-  { name: '网址', mode: 'plain' },
-  { name: '备注', mode: 'plain' },
-];
-
-function isLegacyDefaultColumnRules(rules) {
-  if (!Array.isArray(rules) || rules.length !== LEGACY_DEFAULT_COLUMN_RULES.length) return false;
-  const expected = new Map(LEGACY_DEFAULT_COLUMN_RULES.map((rule) => [rule.name.toLowerCase(), rule.mode]));
-  if (expected.size !== rules.length) return false;
-  return rules.every((rule) => expected.get(rule.name.toLowerCase()) === rule.mode);
-}
-
 const DEFAULT_COLUMN_RULES = [];
 const MASK_PLACEHOLDER = '••••••';
 const BACKOFF_BASE_MS = 500;
 const BACKOFF_MAX_MS = 30000;
-const ENTRY_TYPES = ['password', 'api-key', 'private-key', 'note'];
-const CONTENT_VERSION = 2;
 const DEFAULT_NOTE_ID = 'note-primary';
 
 const DEFAULT_SETTINGS = {
   language: 'zh',
-  // vaultPath 仅保留给旧版 <vault>/xu-secrets.enc；新文件都在 vaultDir 下
-  vaultPath: DEFAULT_VAULT_PATH,
   vaultDir: DEFAULT_VAULT_DIR,
   // 当前文件与折叠的分组只算界面偏好，不含任何笔记内容
   selectedFile: '',
@@ -109,31 +76,10 @@ const I18N = {
     btn_create: '创建保险库',
     btn_unlock: '解锁',
     btn_lock: '锁定',
-    btn_add: '新增',
-    btn_edit: '编辑',
     btn_delete: '删除',
-    btn_copy: '复制',
-    btn_reveal: '显示',
-    btn_hide: '隐藏',
-    btn_hide_again: '再次隐藏',
-    btn_mode_table: '表格',
-    btn_mode_notes: '笔记',
     btn_note_edit: '编辑笔记',
     btn_note_save: '保存笔记',
     btn_note_cancel: '取消编辑',
-    note_default_title: '我的密钥',
-    note_ref_missing: '引用缺失: {name}',
-    note_ref_copy: '复制引用 {name}',
-    note_ref_self: '（不能引用自身）',
-    note_editor_ref_hint: '引用缺失: {missing}。请对照下方「可用条目名」核对拼写。',
-    note_ref_names: '可用条目名: {names}',
-    note_ref_names_more: '可用条目名: 共 {count} 个',
-    btn_ref_names_expand: '展开查看',
-    btn_ref_names_collapse: '收起',
-    note_ref_create_confirm: '该条目不存在，是否创建同名条目「{name}」？',
-    btn_create_entry: '创建条目',
-    note_ref_create_title: '点击创建同名条目',
-    note_no_entries: '（暂无条目）',
     btn_note_sample: '插入示例表格',
     note_sample_choice: '当前笔记已有内容：要追加到末尾，还是替换全文？',
     notice_sample_exists: '示例表格已在笔记中，无需重复插入。',
@@ -141,8 +87,6 @@ const I18N = {
     btn_sample_replace: '替换全文',
     note_guide_title: '从这里开始写账号表',
     note_guide_desc: '笔记模式会像 Markdown 笔记一样渲染表格与链接；表格单元格按纯文本显示，不做行内 Markdown 或引用解析。点「插入示例表格」会把四列示例写进编辑器，不会自动保存；表格默认全部按原文显示，不自动遮挡。',
-    notice_notes_mode_hint: '这里是笔记模式：可以像写 Markdown 一样维护账号表，保存后表格会渲染出来。',
-    notice_note_content_hint: '这段看起来是笔记内容，笔记模式里会渲染成表格。',
     notice_cell_copied: '已复制',
     note_empty: '这篇笔记还没有内容，点击「编辑笔记」开始写 Markdown。',
     note_editor_hint: '支持 Markdown：标题、列表、粗体、行内代码、管道表格、链接（仅 http/https）。表格单元格按纯文本显示与复制，可用 \\| 表示单元格内的竖线、\\\\ 表示反斜杠，其它反斜杠保持原样。',
@@ -176,36 +120,13 @@ const I18N = {
     btn_cancel: '取消',
     btn_save: '保存',
     btn_confirm_delete: '确认删除',
-    search_placeholder: '搜索名称、类型或标签…',
-    empty_entries: '暂无条目，点击「新增」创建第一条。',
-    empty_search: '没有匹配的条目。',
-    content_hidden: '内容已隐藏',
-    hint_encrypted: '明文仅存活于内存与界面；落盘内容为 AES-256-GCM 密文。锁定后会从内存清除。',
     hint_locked_state: '保险库已锁定，内存中的密钥与明文已清除。',
-    field_name: '名称',
-    field_type: '类型',
-    field_tags: '标签',
-    field_content: '内容',
-    field_note: '备注',
-    tags_placeholder: '用逗号分隔，例如：工作, 云服务',
-    title_new_entry: '新增条目',
-    title_edit_entry: '编辑条目',
-    delete_title: '删除条目',
-    delete_desc: '确定删除「{name}」吗？此操作不可撤销。',
-    type_password: '密码',
-    type_api_key: 'API 密钥',
-    type_private_key: '私钥',
-    type_note: '备注',
     notice_vault_created: '保险库已创建。',
-    notice_saved: '条目已保存。',
-    notice_unchanged: '内容未变化，未写入磁盘。',
-    notice_deleted: '条目已删除。',
     notice_copied: '已复制，{seconds} 秒后自动清空剪贴板。',
     notice_clipboard_cleared: '剪贴板中的密钥已清空。',
     notice_auto_locked: '长时间未操作，保险库已自动锁定。',
     notice_locked: '保险库已锁定。',
     notice_unlock_first: '请先解锁保险库。',
-    notice_name_required: '请填写条目名称。',
     notice_locked_done: '保险库已锁定，明文已从内存清除。',
     err_password_required: '请输入主密码。',
     err_password_mismatch: '两次输入的主密码不一致。',
@@ -223,8 +144,6 @@ const I18N = {
     setting_group_about: '关于',
     setting_language: '界面语言',
     setting_language_desc: '切换中文 / English。',
-    setting_vault_path: '旧版保险库文件路径（仅兼容）',
-    setting_vault_path_desc: '仅用于兼容 0.3.x 的 <vault>/xu-secrets.enc。存在时启动会作为默认文件加载，不会迁移、不会删除；新文件都创建在下方目录里。',
     setting_vault_directory: '保险库目录',
     setting_vault_directory_desc: '相对 vault 根目录，默认 xu-secrets。目录下所有 .enc（含子目录）都会出现在左侧文件列表；文件名与分组名在文件系统中是明文可见的，只有内容加密。',
     setting_auto_lock: '自动锁定（分钟）',
@@ -265,12 +184,10 @@ const I18N = {
     conflict_banner: '检测到外部修改：本次改动已另存为 {path}，原文件未被覆盖。为保证不基于过期快照编辑，请先重新加载保险库。',
     btn_reload: '重新加载',
     notice_reloaded: '保险库已重新加载，可以继续编辑。',
-    notice_upgraded_v1: '检测到旧版（v1）保险库，已按兼容模式读取，并已自动升级为 v3 信封（DEK + KEK），原文件已保留 .bak 备份。',
     err_version_unsupported: '保险库文件版本不受支持（可能由更新版本的插件创建）。已中止读取，未做任何修改。',
     err_suspended: '保险库已因切到后台或窗口失焦而挂起，请先在面板中重新验证主密码。',
     err_conflict_editing_blocked: '检测到外部修改，原文件未被覆盖且本次改动已另存副本；请先「重新加载」再继续编辑。',
     notice_clipboard_unverified: '无法读取剪贴板，请手动检查其中是否仍残留密钥。',
-    notice_upgrade_failed: 'v1 旧格式升级失败，本次继续使用旧格式；不影响本次解锁。',
     label_vault_source: '选择要加载的保险库文件',
     hint_vault_source: '检测到冲突副本。插件不会自动挑选，请确认要解锁的是哪一个文件。',
     err_rollback_kept: '自动回滚未成功，已保留旧密文备份：{path}',
@@ -305,8 +222,6 @@ const I18N = {
     err_batch_empty: '没有可处理的保险库文件。',
     err_batch_interrupted: '批量操作被锁定或挂起中断，已回滚全部已处理文件。',
     err_external_change: '批量处理期间文件被外部改动，已中止并回滚。',
-    err_legacy_needs_upgrade: '有旧格式文件尚未迁移，请先用当前主密码解锁一次再操作。',
-    notice_upgraded_v2: '检测到 v2 保险库，已自动迁移到 v3 信封（DEK + KEK），原文件已保留 .bak 备份。',
     notice_password_changed: '主密码已更新。',
     notice_recovery_reset: '已重置主密码，请务必牢记。',
     notice_recovery_saved: '密保问题已保存。',
@@ -394,31 +309,10 @@ const I18N = {
     btn_create: 'Create vault',
     btn_unlock: 'Unlock',
     btn_lock: 'Lock',
-    btn_add: 'Add',
-    btn_edit: 'Edit',
     btn_delete: 'Delete',
-    btn_copy: 'Copy',
-    btn_reveal: 'Show',
-    btn_hide: 'Hide',
-    btn_hide_again: 'Hide again',
-    btn_mode_table: 'Table',
-    btn_mode_notes: 'Notes',
     btn_note_edit: 'Edit note',
     btn_note_save: 'Save note',
     btn_note_cancel: 'Cancel editing',
-    note_default_title: 'My secrets',
-    note_ref_missing: 'Missing reference: {name}',
-    note_ref_copy: 'Copy reference {name}',
-    note_ref_self: ' (self-reference is not allowed)',
-    note_editor_ref_hint: 'Missing reference: {missing}. Check spelling against "Available entries" below.',
-    note_ref_names: 'Available entries: {names}',
-    note_ref_names_more: 'Available entries: {count} total',
-    btn_ref_names_expand: 'Show all',
-    btn_ref_names_collapse: 'Collapse',
-    note_ref_create_confirm: 'This entry does not exist. Create an entry named "{name}"?',
-    btn_create_entry: 'Create entry',
-    note_ref_create_title: 'Click to create this entry',
-    note_no_entries: '(no entries)',
     btn_note_sample: 'Insert sample table',
     note_sample_choice: 'This note already has content: append to the end, or replace everything?',
     notice_sample_exists: 'The sample table is already in this note; no need to insert it again.',
@@ -426,8 +320,6 @@ const I18N = {
     btn_sample_replace: 'Replace all',
     note_guide_title: 'Start your account table here',
     note_guide_desc: 'Notes mode renders tables and links like a Markdown note. Table cells are shown as literal text, with no inline Markdown or reference parsing. "Insert sample table" writes a four-column example into the editor and does not save automatically; table cells stay plain by default with no automatic masking.',
-    notice_notes_mode_hint: 'This is notes mode: maintain an account table like a Markdown note; tables render after saving.',
-    notice_note_content_hint: 'This looks like note content; notes mode will render it as a table.',
     notice_cell_copied: 'Copied',
     note_empty: 'This note is empty. Click "Edit note" to start writing Markdown.',
     note_editor_hint: 'Markdown support: headings, lists, bold, inline code, pipe tables and links (http/https only). Table cells are shown and copied as literal text; use \\| for a pipe inside a cell and \\\\ for a backslash; other backslash sequences stay as-is.',
@@ -461,36 +353,13 @@ const I18N = {
     btn_cancel: 'Cancel',
     btn_save: 'Save',
     btn_confirm_delete: 'Delete',
-    search_placeholder: 'Search name, type or tags…',
-    empty_entries: 'No entries yet. Click "Add" to create the first one.',
-    empty_search: 'No matching entries.',
-    content_hidden: 'Content hidden',
-    hint_encrypted: 'Plaintext lives only in memory and the UI; the file on disk is AES-256-GCM ciphertext. Locking clears it from memory.',
     hint_locked_state: 'The vault is locked. Keys and plaintext have been cleared from memory.',
-    field_name: 'Name',
-    field_type: 'Type',
-    field_tags: 'Tags',
-    field_content: 'Content',
-    field_note: 'Note',
-    tags_placeholder: 'Comma separated, e.g. work, cloud',
-    title_new_entry: 'New entry',
-    title_edit_entry: 'Edit entry',
-    delete_title: 'Delete entry',
-    delete_desc: 'Delete "{name}"? This cannot be undone.',
-    type_password: 'Password',
-    type_api_key: 'API key',
-    type_private_key: 'Private key',
-    type_note: 'Note',
     notice_vault_created: 'Vault created.',
-    notice_saved: 'Entry saved.',
-    notice_unchanged: 'No changes, nothing written.',
-    notice_deleted: 'Entry deleted.',
     notice_copied: 'Copied. Clipboard will be cleared in {seconds}s.',
     notice_clipboard_cleared: 'Secret cleared from clipboard.',
     notice_auto_locked: 'Vault auto-locked after inactivity.',
     notice_locked: 'Vault is locked.',
     notice_unlock_first: 'Unlock the vault first.',
-    notice_name_required: 'Entry name is required.',
     notice_locked_done: 'Vault locked. Plaintext cleared from memory.',
     err_password_required: 'Please enter the master password.',
     err_password_mismatch: 'The two passwords do not match.',
@@ -508,8 +377,6 @@ const I18N = {
     setting_group_about: 'About',
     setting_language: 'Language',
     setting_language_desc: 'Switch between Chinese and English.',
-    setting_vault_path: 'Legacy vault file path (compat only)',
-    setting_vault_path_desc: 'Kept for 0.3.x <vault>/xu-secrets.enc compatibility. If present it is loaded as the default file and is never migrated or deleted; new files are created in the directory below.',
     setting_vault_directory: 'Vault directory',
     setting_vault_directory_desc: 'Relative to the vault root, default xu-secrets. Every .enc under it (including subfolders) appears in the file list. File and group names are visible in plaintext on disk; only contents are encrypted.',
     setting_auto_lock: 'Auto-lock (minutes)',
@@ -550,12 +417,10 @@ const I18N = {
     conflict_banner: 'External modification detected: this change was saved as {path} and the original was not overwritten. Reload the vault before editing further, so edits do not start from a stale snapshot.',
     btn_reload: 'Reload',
     notice_reloaded: 'Vault reloaded. You can continue editing.',
-    notice_upgraded_v1: 'A legacy (v1) vault was read in compatibility mode and upgraded to the v2 format automatically.',
     err_version_unsupported: 'This vault file version is not supported (it may have been created by a newer version of the plugin). Reading was aborted and nothing was modified.',
     err_suspended: 'The vault is suspended because the window lost focus or moved to the background. Re-enter the master password in the panel first.',
     err_conflict_editing_blocked: 'An external modification was detected; the original was not overwritten and this change was saved as a copy. Click "Reload" before editing again.',
     notice_clipboard_unverified: 'The clipboard could not be read. Check manually whether the secret is still there.',
-    notice_upgrade_failed: 'Upgrading the legacy v1 format failed; this session continues on the old format. Unlock still succeeded.',
     label_vault_source: 'Vault file to load',
     hint_vault_source: 'Conflict copies were found. Nothing is picked automatically — choose the file you want to unlock.',
     err_rollback_kept: 'Automatic rollback failed; the previous ciphertext backup was kept at {path}.',
@@ -590,8 +455,6 @@ const I18N = {
     err_batch_empty: 'There are no vault files to process.',
     err_batch_interrupted: 'The batch was interrupted by lock/suspension; every processed file was rolled back.',
     err_external_change: 'A file changed externally during the batch; the batch was aborted and rolled back.',
-    err_legacy_needs_upgrade: 'Some legacy files have not been migrated yet. Unlock them once with the current master password first.',
-    notice_upgraded_v2: 'A v2 vault was migrated to the v3 envelope (DEK + KEK). The original file was kept as a .bak backup.',
     notice_password_changed: 'Master password updated.',
     notice_recovery_reset: 'The master password was reset. Be sure to remember it.',
     notice_recovery_saved: 'Security questions saved.',
@@ -1134,13 +997,11 @@ function normalizeColumnRules(value) {
   const names = new Set();
   const rules = [];
   for (const item of value) {
-    // 兼容旧格式：字符串条目视为密文规则
-    const legacy = typeof item === 'string';
-    if (!legacy && (!item || typeof item !== 'object')) continue;
-    const name = normalizeRuleName(legacy ? item : item.name);
+    if (!item || typeof item !== 'object') continue;
+    const name = normalizeRuleName(item.name);
     if (!name) continue;
     const key = name.toLowerCase();
-    const rawMode = legacy ? 'secret' : item.mode;
+    const rawMode = item.mode;
     const mode = COLUMN_RULE_MODES.indexOf(rawMode) >= 0 ? rawMode : 'plain';
     if (names.has(key)) {
       // 重复列名合并为一条：后出现的模式覆盖先前的
@@ -1283,50 +1144,6 @@ function fileStamp(date) {
   );
 }
 
-function sanitizeTags(input) {
-  let raw = [];
-  if (Array.isArray(input)) raw = input;
-  else if (typeof input === 'string') raw = input.split(/[,，、]/);
-  const seen = new Set();
-  const out = [];
-  for (const item of raw) {
-    const tag = String(item == null ? '' : item).trim();
-    if (!tag) continue;
-    const key = tag.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(tag);
-  }
-  return out;
-}
-
-function normalizeEntryInput(input) {
-  const source = input || {};
-  return {
-    name: String(source.name == null ? '' : source.name).trim(),
-    type: ENTRY_TYPES.indexOf(source.type) >= 0 ? source.type : 'note',
-    tags: sanitizeTags(source.tags),
-    content: String(source.content == null ? '' : source.content),
-    note: String(source.note == null ? '' : source.note),
-  };
-}
-
-function normalizeStoredEntry(raw, fallbackId) {
-  if (!raw || typeof raw !== 'object') throw new Error('invalid entry');
-  const base = normalizeEntryInput(raw);
-  return {
-    ...raw,
-    id: String(raw.id || fallbackId),
-    name: base.name,
-    type: base.type,
-    tags: base.tags,
-    content: base.content,
-    note: base.note,
-    createdAt: String(raw.createdAt || ''),
-    updatedAt: String(raw.updatedAt || ''),
-  };
-}
-
 function createDefaultNote() {
   return { id: DEFAULT_NOTE_ID, title: '我的密钥', body: '', updatedAt: new Date().toISOString() };
 }
@@ -1341,25 +1158,24 @@ function normalizeStoredNote(raw, fallbackId) {
   };
 }
 
-// 兼容旧载荷（只有 entries 数组）与 0.2.0 起的 { contentVersion, entries, notes }
+// 当前载荷只有一个形态：{ updatedAt, notes }
 function decodePayload(data) {
-  if (Array.isArray(data)) {
-    return { contentVersion: 1, entries: data, notes: [] };
-  }
-  if (data && typeof data === 'object' && Array.isArray(data.entries)) {
-    return {
-      contentVersion: Number(data.contentVersion) || 1,
-      entries: data.entries,
-      notes: Array.isArray(data.notes) ? data.notes : [],
-    };
-  }
-  return null;
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+  if (!Array.isArray(data.notes)) return null;
+  return { notes: data.notes };
 }
 
 /* ------------------------------------------------------------------ */
 /* 设置页（1.13 声明式 Path A：仅 getSettingDefinitions，无 display）      */
 /* ------------------------------------------------------------------ */
 class SecretVaultSettingTab extends PluginSettingTab {
+  constructor(app, plugin) {
+    super(app, plugin);
+    if (this.containerEl && this.containerEl.classList) {
+      this.containerEl.classList.add('xsv-settings');
+    }
+  }
+
   getSettingDefinitions() {
     const plugin = this.plugin;
     // 必须转发 vars，否则 {n} / {seconds} 等占位符会原样显示
@@ -1396,11 +1212,6 @@ class SecretVaultSettingTab extends PluginSettingTab {
             name: t('setting_vault_directory'),
             desc: t('setting_vault_directory_desc'),
             control: { type: 'text', key: 'vaultDir' },
-          },
-          {
-            name: t('setting_vault_path'),
-            desc: t('setting_vault_path_desc'),
-            control: { type: 'text', key: 'vaultPath' },
           },
         ],
       },
@@ -1450,6 +1261,9 @@ class SecretVaultSettingTab extends PluginSettingTab {
             name: t('security_change_password'),
             desc: t('security_change_password_desc'),
             render: (setting) => {
+              if (setting.settingEl && setting.settingEl.classList) {
+                setting.settingEl.classList.add('xsv-setting-danger');
+              }
               setting.addButton((button) => {
                 button.setButtonText(t('btn_change_password')).onClick(() => {
                   if (!plugin.isUnlocked()) {
@@ -1484,6 +1298,9 @@ class SecretVaultSettingTab extends PluginSettingTab {
             name: t('setting_lock_now'),
             desc: t('setting_lock_now_desc'),
             render: (setting) => {
+              if (setting.settingEl && setting.settingEl.classList) {
+                setting.settingEl.classList.add('xsv-setting-danger');
+              }
               setting.addButton((button) => {
                 button.setButtonText(t('btn_lock')).onClick(() => {
                   plugin.lock();
@@ -1528,6 +1345,7 @@ class SecretVaultSettingTab extends PluginSettingTab {
     const t = (key, vars) => plugin.t(key, vars);
     const host = setting.settingEl || setting.controlEl;
     if (!host || typeof host.createDiv !== 'function') return;
+    if (host.classList) host.classList.add('xsv-setting-wide');
     const container = host.createDiv({ cls: 'xsv-rule-editor' });
     let draft = null;
 
@@ -1638,7 +1456,7 @@ class SecretVaultSettingTab extends PluginSettingTab {
         refresh();
       });
       const restoreButton = actions.createEl('button', {
-        cls: 'xsv-btn xsv-btn-small',
+        cls: 'xsv-btn xsv-btn-small xsv-btn-danger',
         text: t('btn_restore_default_rules'),
       });
       restoreButton.setAttribute('type', 'button');
@@ -1661,10 +1479,6 @@ class SecretVaultSettingTab extends PluginSettingTab {
       await this.plugin.saveSettings();
     }
     if (key === 'autoLockMinutes') this.plugin.resetIdleTimer();
-    if (key === 'vaultPath') {
-      this.plugin.vaultState = 'unknown';
-      this.plugin.refreshViews();
-    }
     if (key === 'vaultDir') {
       this.plugin.settings.vaultDir = normalizeVaultDir(this.plugin.settings.vaultDir);
       await this.plugin.scanVaultFiles();
@@ -2298,7 +2112,6 @@ class SecretVaultView extends ItemView {
         const main = row.createDiv({ cls: 'xsv-file-item-main' });
         main.createDiv({ cls: 'xsv-file-name', text: file.name });
         const metaParts = [];
-        if (file.legacy) metaParts.push('xu-secrets.enc');
         if (file.mtime) metaParts.push(this.plugin.t('file_mtime', { time: fileMtimeText(file.mtime) }));
         if (metaParts.length) main.createDiv({ cls: 'xsv-file-meta', text: metaParts.join(' · ') });
         row.addEventListener('click', () => {
@@ -3336,18 +3149,14 @@ class XUSecretVault extends Plugin {
   rawMasterKey = null;
   sessionFileId = null;
   sessionFileIdBase64 = '';
-  sessionFormatVersion = FORMAT_VERSION;
   sessionRecovery = null;
   sessionRecoveryCode = null;
-  sessionLegacyKey = null;
   batch = null;
   batchActive = false;
   batchAbortRequested = false;
   lastBatchResult = null;
   pendingRecovery = null;
-  entries = [];
   notes = [];
-  contentVersion = 0;
   vaultState = 'unknown';
   idleDeadline = 0;
   clipboardTimer = 0;
@@ -3378,7 +3187,6 @@ class XUSecretVault extends Plugin {
   openViews = new Set();
   vaultSources = [];
   selectedVaultPath = '';
-  v1UpgradeWarned = false;
 
   // 多文件：列表、当前文件、每文件独立密钥/哈希/冲突状态
   vaultFiles = [];
@@ -3511,10 +3319,8 @@ class XUSecretVault extends Plugin {
     this.settings.vaultDir = normalizeVaultDir(this.settings.vaultDir);
     this.settings.selectedFile = normalizeRelativePath(this.settings.selectedFile);
     this.settings.collapsedGroups = normalizeCollapsedGroups(this.settings.collapsedGroups);
-    // 只保留 { name, mode }；旧格式/脏数据自动归一化，绝不携带任何密码或笔记内容
+    // 只保留 { name, mode }；脏数据自动归一化，绝不携带任何密码或笔记内容
     this.settings.columnRules = normalizeColumnRules(this.settings.columnRules);
-    // 0.3.1 默认的 12 条预置规则不算用户自定义：升级到 0.3.2 时静默清空，回到全明文
-    if (isLegacyDefaultColumnRules(this.settings.columnRules)) this.settings.columnRules = [];
   }
 
   getBackgroundLockSeconds() {
@@ -3637,7 +3443,7 @@ class XUSecretVault extends Plugin {
     let path = String(raw == null ? '' : raw).trim().replace(/\\/g, '/');
     const parts = path.split('/').filter((part) => part && part !== '.' && part !== '..');
     path = parts.join('/');
-    if (!path) path = DEFAULT_VAULT_PATH;
+    if (!path) path = this.defaultVaultFilePath();
     if (!/\.enc$/i.test(path)) path += '.enc';
     return path;
   }
@@ -3650,16 +3456,16 @@ class XUSecretVault extends Plugin {
     return this.normalizeVaultPath(this.getVaultDir() + '/' + DEFAULT_FILE_NAME + '.enc');
   }
 
-  // 当前路径优先级：已解锁的当前文件 > 解锁前显式选的冲突副本 > 上次选中的文件 > 旧版默认路径
+  // 当前路径优先级：已解锁的当前文件 > 解锁前显式选的冲突副本 > 上次选中的文件 > 默认文件
   getVaultPath() {
     if (this.selectedFilePath) return this.normalizeVaultPath(this.selectedFilePath);
     const selected = String(this.selectedVaultPath || '').trim();
     if (selected) return this.normalizeVaultPath(selected);
     if (this.settings.selectedFile) return this.normalizeVaultPath(this.settings.selectedFile);
-    return this.normalizeVaultPath(this.settings.vaultPath);
+    return this.defaultVaultFilePath();
   }
 
-  // 冲突副本一律只读；正式文件（含旧版 xu-secrets.enc）可写
+  // 冲突副本一律只读；正式文件可写
   isReadOnlyCopy() {
     return CONFLICT_COPY_RE.test(this.getVaultPath());
   }
@@ -3675,8 +3481,6 @@ class XUSecretVault extends Plugin {
       rawMasterKey: this.rawMasterKey,
       fileId: this.sessionFileId,
       fileIdBase64: this.sessionFileIdBase64,
-      formatVersion: this.sessionFormatVersion,
-      legacyKey: this.sessionLegacyKey,
       recovery: this.sessionRecovery,
       recoveryCode: this.sessionRecoveryCode,
       salt: this.sessionSalt,
@@ -3708,8 +3512,6 @@ class XUSecretVault extends Plugin {
   // 把一个已解密/已构造的 v3 会话装进当前插件状态
   async applyV3Session(session) {
     const cryptoObj = this.requireCrypto();
-    this.sessionFormatVersion = FORMAT_VERSION;
-    this.sessionLegacyKey = null;
     this.rawDek = session.rawDek;
     this.rawMasterKey = session.rawMasterKey;
     this.sessionKek = session.kek;
@@ -3720,35 +3522,12 @@ class XUSecretVault extends Plugin {
     this.sessionRecovery = session.recovery || null;
     this.sessionRecoveryCode = session.recoveryCode || null;
     this.sessionKey = await importAesGcmKey(cryptoObj, session.rawDek);
-    this.entries = session.data.entries || [];
     this.notes = session.data.notes || [];
-    this.contentVersion = Number(session.data.contentVersion || 0);
     this.knownBlobHash = session.hash != null ? session.hash : null;
     this.sessionPassword = session.password;
   }
 
-  // legacy 会话（迁移失败时仍可继续读写旧格式）
-  applyLegacySession(session) {
-    this.sessionFormatVersion = Number(session.formatVersion);
-    this.sessionLegacyKey = session.key;
-    this.sessionKey = session.key;
-    this.rawDek = null;
-    this.rawMasterKey = null;
-    this.sessionKek = null;
-    this.sessionSalt = session.salt;
-    this.sessionIterations = session.iterations;
-    this.sessionFileId = null;
-    this.sessionFileIdBase64 = '';
-    this.sessionRecovery = session.recovery || null;
-    this.sessionRecoveryCode = session.recoveryCode || null;
-    this.entries = session.data.entries || [];
-    this.notes = session.data.notes || [];
-    this.contentVersion = Number(session.data.contentVersion || 0);
-    this.knownBlobHash = session.hash != null ? session.hash : null;
-    this.sessionPassword = session.password;
-  }
-
-  // 递归扫描保险库目录下所有 .enc（含子目录），外加旧版 <vault>/xu-secrets.enc
+  // 递归扫描保险库目录下所有 .enc（含子目录）
   async scanVaultFiles() {
     const adapter = this.app.vault.adapter;
     const dir = this.getVaultDir();
@@ -3787,7 +3566,6 @@ class XUSecretVault extends Plugin {
           name: base.replace(/\.enc$/i, ''),
           group,
           mtime,
-          legacy: full === this.normalizeVaultPath(this.settings.vaultPath) && parent !== dir,
         });
       }
       const folders = Array.isArray(listed.folders) ? listed.folders : [];
@@ -3796,28 +3574,6 @@ class XUSecretVault extends Plugin {
       }
     };
     await walk(dir);
-    // 旧版默认文件：在保险库目录之外，单独补进来，不迁移、不删除
-    const legacyPath = this.normalizeVaultPath(this.settings.vaultPath);
-    if (legacyPath && !seen.has(legacyPath)) {
-      let exists = false;
-      try {
-        exists = await adapter.exists(legacyPath);
-      } catch (error) {
-        exists = false;
-      }
-      if (exists) {
-        const base = legacyPath.slice(legacyPath.lastIndexOf('/') + 1).replace(/\.enc$/i, '');
-        let mtime = 0;
-        try {
-          const stat = typeof adapter.stat === 'function' ? await adapter.stat(legacyPath) : null;
-          mtime = stat && typeof stat.mtime === 'number' ? stat.mtime : 0;
-        } catch (error) {
-          mtime = 0;
-        }
-        seen.add(legacyPath);
-        files.push({ path: legacyPath, name: base, group: '', mtime, legacy: true });
-      }
-    }
     // 分组在前（按名称），「未分组」放最后；组内按文件名排序
     files.sort((left, right) => {
       if (left.group !== right.group) {
@@ -3828,15 +3584,13 @@ class XUSecretVault extends Plugin {
       return left.name.localeCompare(right.name, 'zh');
     });
     this.vaultFiles = files;
-    // 默认文件：当前选中 > 上次选中 > 旧版文件 > 列表第一个
+    // 默认文件：当前选中 > 上次选中 > 列表第一个
     const existing = new Set(files.map((item) => item.path));
     let chosen = '';
     if (this.selectedFilePath && existing.has(this.normalizeVaultPath(this.selectedFilePath))) {
       chosen = this.normalizeVaultPath(this.selectedFilePath);
     } else if (this.settings.selectedFile && existing.has(this.normalizeVaultPath(this.settings.selectedFile))) {
       chosen = this.normalizeVaultPath(this.settings.selectedFile);
-    } else if (existing.has(legacyPath)) {
-      chosen = legacyPath;
     } else if (files.length) {
       chosen = files[0].path;
     }
@@ -3953,44 +3707,6 @@ class XUSecretVault extends Plugin {
     return bytesToBase64(digest);
   }
 
-  // v2 旧信封：仅用于迁移失败后继续以旧格式工作的后备路径
-  async encryptLegacyToEnvelope(entries, key, salt, iterations, notes) {
-    const cryptoObj = this.requireCrypto();
-    const iv = randomBytes(cryptoObj, IV_BYTES);
-    const saltBase64 = bytesToBase64(salt);
-    // updatedAt 与笔记体都放进加密载荷，不在信封头上明文暴露
-    const plaintext = JSON.stringify({
-      version: V2_FORMAT_VERSION,
-      contentVersion: CONTENT_VERSION,
-      updatedAt: new Date().toISOString(),
-      entries,
-      notes: notes || [],
-    });
-    const ciphertext = await cryptoObj.subtle.encrypt(
-      {
-        name: 'AES-GCM',
-        iv,
-        additionalData: buildAad(
-          AAD_PREFIX,
-          V2_FORMAT_VERSION,
-          KDF_ALGO,
-          iterations,
-          saltBase64,
-          CIPHER_ALGO
-        ),
-        tagLength: TAG_LENGTH,
-      },
-      key,
-      utf8Encode(plaintext)
-    );
-    return {
-      formatVersion: V2_FORMAT_VERSION,
-      kdf: { algo: KDF_ALGO, iterations, salt: saltBase64 },
-      cipher: { algo: CIPHER_ALGO, iv: bytesToBase64(iv) },
-      payload: bytesToBase64(ciphertext),
-    };
-  }
-
   async questionTextHash(questions) {
     const cryptoObj = this.requireCrypto();
     const digest = await cryptoObj.subtle.digest(
@@ -4049,7 +3765,7 @@ class XUSecretVault extends Plugin {
 
   // v3 信封：payload 用 DEK；DEK 同时被主密码 KEK 与主密钥包裹；
   // 主密钥再被密保答案 / 恢复码包裹，因此恢复一次即可覆盖全部文件。
-  async buildV3Envelope(entries, notes, ctx) {
+  async buildV3Envelope(notes, ctx) {
     const cryptoObj = this.requireCrypto();
     const saltBase64 = bytesToBase64(ctx.salt);
     const fileIdBase64 =
@@ -4066,9 +3782,7 @@ class XUSecretVault extends Plugin {
     } else {
       const iv = randomBytes(cryptoObj, IV_BYTES);
       const plaintext = JSON.stringify({
-        contentVersion: CONTENT_VERSION,
         updatedAt: new Date().toISOString(),
-        entries,
         notes: notes || [],
       });
       const ciphertext = await cryptoObj.subtle.encrypt(
@@ -4120,24 +3834,15 @@ class XUSecretVault extends Plugin {
   validateEnvelope(envelope) {
     if (!envelope || typeof envelope !== 'object') throw new Error('invalid envelope');
     const formatVersion = Number(envelope.formatVersion);
-    // 已知版本之外一律报「版本不支持」，不要混成密码错误
-    if (
-      formatVersion !== FORMAT_VERSION &&
-      formatVersion !== V2_FORMAT_VERSION &&
-      formatVersion !== LEGACY_FORMAT_VERSION
-    ) {
+    // 只认 v3；其它版本一律报「版本不支持」，不要混成密码错误
+    if (formatVersion !== FORMAT_VERSION) {
       const error = new Error('unsupported formatVersion');
       error.code = 'xsv-version-unsupported';
       throw error;
     }
     if (!envelope.kdf || typeof envelope.kdf !== 'object') throw new Error('invalid kdf');
     if (envelope.kdf.algo !== KDF_ALGO) throw new Error('invalid kdf algo');
-    if (formatVersion <= V2_FORMAT_VERSION && Number(envelope.kdf.iterations) !== KDF_ITERATIONS) {
-      throw new Error('invalid kdf iterations');
-    }
-    if (formatVersion === FORMAT_VERSION && Number(envelope.kdf.iterations) < 100000) {
-      throw new Error('invalid kdf iterations');
-    }
+    if (Number(envelope.kdf.iterations) < 100000) throw new Error('invalid kdf iterations');
     if (typeof envelope.kdf.salt !== 'string') throw new Error('invalid salt');
     if (base64ToBytes(envelope.kdf.salt).length !== SALT_BYTES) throw new Error('invalid salt length');
     if (!envelope.cipher || typeof envelope.cipher !== 'object') throw new Error('invalid cipher');
@@ -4188,78 +3893,27 @@ class XUSecretVault extends Plugin {
     return this.validateEnvelope(JSON.parse(text));
   }
 
-  // v1 兼容的两种 AAD：0.1.1 用 v2 前缀并含 cipher.algo；0.1.0 用 v1 前缀且不含 cipher.algo
-  legacyAadCandidates(envelope) {
-    const iterations = Number(envelope.kdf.iterations);
-    const saltBase64 = String(envelope.kdf.salt);
-    return [
-      buildAad(
-        AAD_PREFIX,
-        envelope.formatVersion,
-        envelope.kdf.algo,
-        iterations,
-        saltBase64,
-        envelope.cipher.algo
-      ),
-      utf8Encode(
-        [AAD_PREFIX_V1, envelope.formatVersion, envelope.kdf.algo, String(iterations), saltBase64].join('|')
-      ),
-    ];
-  }
-
   async decryptEnvelope(envelope, key) {
     const cryptoObj = this.requireCrypto();
-    const formatVersion = Number(envelope.formatVersion);
     const iv = base64ToBytes(envelope.cipher.iv);
     const payload = base64ToBytes(envelope.payload);
     let decryptKey = key;
-    if (formatVersion === FORMAT_VERSION) {
-      if (decryptKey instanceof Uint8Array) decryptKey = await importAesGcmKey(cryptoObj, decryptKey);
-      const plaintext = await cryptoObj.subtle.decrypt(
-        {
-          name: 'AES-GCM',
-          iv,
-          additionalData: buildPayloadAadV3(
-            FORMAT_VERSION,
-            String(envelope.fileId),
-            envelope.cipher.algo
-          ),
-          tagLength: TAG_LENGTH,
-        },
-        decryptKey,
-        payload
-      );
-      return JSON.parse(utf8Decode(plaintext));
-    }
-    const iterations = Number(envelope.kdf.iterations);
-    const saltBase64 = String(envelope.kdf.salt);
-    const additionalDataList =
-      formatVersion === LEGACY_FORMAT_VERSION
-        ? this.legacyAadCandidates(envelope)
-        : [
-            buildAad(
-              AAD_PREFIX,
-              envelope.formatVersion,
-              envelope.kdf.algo,
-              iterations,
-              saltBase64,
-              envelope.cipher.algo
-            ),
-          ];
-    let lastError = null;
-    for (const additionalData of additionalDataList) {
-      try {
-        const plaintext = await cryptoObj.subtle.decrypt(
-          { name: 'AES-GCM', iv, additionalData, tagLength: TAG_LENGTH },
-          decryptKey,
-          payload
-        );
-        return JSON.parse(utf8Decode(plaintext));
-      } catch (error) {
-        lastError = error;
-      }
-    }
-    throw lastError || new Error('decrypt failed');
+    if (decryptKey instanceof Uint8Array) decryptKey = await importAesGcmKey(cryptoObj, decryptKey);
+    const plaintext = await cryptoObj.subtle.decrypt(
+      {
+        name: 'AES-GCM',
+        iv,
+        additionalData: buildPayloadAadV3(
+          FORMAT_VERSION,
+          String(envelope.fileId),
+          envelope.cipher.algo
+        ),
+        tagLength: TAG_LENGTH,
+      },
+      decryptKey,
+      payload
+    );
+    return JSON.parse(utf8Decode(plaintext));
   }
 
   async readVaultText(path) {
@@ -4293,13 +3947,12 @@ class XUSecretVault extends Plugin {
     }
   }
 
-  // 解密刚生成的密文并与预期条目/笔记逐字段比对（D-01：不能只比对字符串）
-  async verifyEnvelopeText(text, key, expectedEntries, expectedNotes) {
+  // 解密刚生成的密文并与预期笔记逐字段比对（D-01：不能只比对字符串）
+  async verifyEnvelopeText(text, key, expectedNotes) {
     const envelope = this.parseEnvelope(text);
     const data = await this.decryptEnvelope(envelope, key);
     const payload = decodePayload(data);
     if (!payload) throw new Error(this.t('err_write_verify'));
-    if (!sameJson(payload.entries, expectedEntries)) throw new Error(this.t('err_write_verify'));
     if (expectedNotes != null && !sameJson(payload.notes, expectedNotes)) throw new Error(this.t('err_write_verify'));
   }
 
@@ -4364,27 +4017,19 @@ class XUSecretVault extends Plugin {
   // 原子写：唯一 .tmp（密文）→ 读回解密校验 → 旧库改名到 .bak → tmp 落位 → 终检 → 删 .bak
   // Obsidian 的 DataAdapter.rename 在目标已存在时会抛 "Destination file already exists!"，
   // 因此不能直接 rename(tmp, path)：必须先把旧文件改名让位，再让 tmp 顶上去。
-  // options: { generation, guardExternal, mustNotExist, notes }
-  async writeEnvelope(entries, key, salt, iterations, targetPath, trackHash, options) {
+  // options: { generation, guardExternal, mustNotExist, v3Ctx }
+  async writeEnvelope(notes, targetPath, trackHash, options) {
     const opts = options || {};
     const path = targetPath || this.getVaultPath();
     if (opts.generation != null && opts.generation !== this.sessionGeneration) throw this.discardError();
-    const notes = opts.notes != null ? opts.notes : this.notes || [];
+    const nextNotes = notes || [];
 
-    const useV3 = opts.v3Ctx || (this.sessionFormatVersion === FORMAT_VERSION && !opts.legacy);
-    let envelope;
-    let verifyKey;
-    if (useV3) {
-      const ctx = opts.v3Ctx || this.currentV3Context();
-      envelope = await this.buildV3Envelope(entries, notes, ctx);
-      verifyKey = ctx.rawDek;
-    } else {
-      envelope = await this.encryptLegacyToEnvelope(entries, key, salt, iterations, notes);
-      verifyKey = key;
-    }
+    const ctx = opts.v3Ctx || this.currentV3Context();
+    const envelope = await this.buildV3Envelope(nextNotes, ctx);
+    const verifyKey = ctx.rawDek;
     const text = JSON.stringify(envelope, null, 2);
     if (utf8Encode(text).length > MAX_VAULT_BYTES) throw new Error(this.t('err_vault_too_large'));
-    await this.verifyEnvelopeText(text, verifyKey, entries, notes);
+    await this.verifyEnvelopeText(text, verifyKey, nextNotes);
     await this.ensureParentDir(path);
 
     const adapter = this.app.vault.adapter;
@@ -4400,7 +4045,7 @@ class XUSecretVault extends Plugin {
       await adapter.write(tmpPath, text);
       const readBack = await adapter.read(tmpPath);
       if (readBack !== text) throw new Error(this.t('err_write_verify'));
-      await this.verifyEnvelopeText(readBack, verifyKey, entries, notes);
+      await this.verifyEnvelopeText(readBack, verifyKey, nextNotes);
 
       // rename 前再判一次 generation / suspended：锁定后的在途任务绝不再落盘
       if (opts.generation != null && (opts.generation !== this.sessionGeneration || this.suspended)) {
@@ -4437,7 +4082,7 @@ class XUSecretVault extends Plugin {
 
       const finalText = await adapter.read(path);
       if (finalText !== text) throw new Error(this.t('err_write_verify'));
-      await this.verifyEnvelopeText(finalText, verifyKey, entries, notes);
+      await this.verifyEnvelopeText(finalText, verifyKey, nextNotes);
       if (trackHash !== false) this.knownBlobHash = await this.hashText(finalText);
     } catch (error) {
       try {
@@ -4541,24 +4186,19 @@ class XUSecretVault extends Plugin {
     return candidate;
   }
 
-  // 串行化：读现有 → 合并 → 加密 → 写盘全部在 writeChain 内执行，入队前不计算 next
-  async commitEntries(mutator) {
-    return this.commitMutation(mutator, 'entries');
-  }
-
-  // 笔记保存与条目保存共用同一条串行化 + 冲突 + 原子写链路
+  // 笔记保存：串行化 + 冲突 + 原子写全部在 writeChain 内执行，入队前不计算 next
   async saveNote(id, body) {
-    return this.commitMutation((entries, notes) => {
+    return this.commitMutation((notes) => {
       const index = notes.findIndex((item) => item.id === id);
       if (index < 0) throw new Error(this.t('err_note_missing'));
       const nextNotes = notes.map((item, itemIndex) =>
         itemIndex === index ? { ...item, body: String(body), updatedAt: new Date().toISOString() } : item
       );
       return { notes: nextNotes };
-    }, 'notes');
+    });
   }
 
-  async commitMutation(mutator, kind) {
+  async commitMutation(mutator) {
     if (!this.isUnlocked()) throw new Error(this.t('notice_unlock_first'));
     if (this.batchActive) throw new Error(this.t('err_batch_busy', {
         current: this.batch ? this.batch.current : 0,
@@ -4568,11 +4208,8 @@ class XUSecretVault extends Plugin {
     if (this.conflictPending) throw new Error(this.t('err_conflict_editing_blocked'));
     if (this.isReadOnlyCopy()) throw new Error(this.t('err_conflict_copy_readonly'));
     const generation = this.sessionGeneration;
-    const key = this.sessionKey;
-    const salt = this.sessionSalt;
-    const iterations = this.sessionIterations;
     const path = this.getVaultPath();
-    const job = () => this.runWriteJob(mutator, kind, generation, key, salt, iterations, path);
+    const job = () => this.runWriteJob(mutator, generation, path);
     const task = this.writeChain.then(job, job);
     this.writeChain = task.then(
       () => undefined,
@@ -4583,53 +4220,43 @@ class XUSecretVault extends Plugin {
     return result;
   }
 
-  async runWriteJob(mutator, kind, generation, key, salt, iterations, path) {
+  async runWriteJob(mutator, generation, path) {
     // 锁定/挂起后的待写任务直接丢弃，绝不把明文重新落盘
     const active = () => generation === this.sessionGeneration && this.sessionKey !== null && !this.suspended;
     if (!active()) return { written: false, discarded: true, unchanged: false, conflict: false };
-    const outcome = mutator(this.entries, this.notes) || {};
-    let nextEntries = this.entries;
-    let nextNotes = this.notes;
-    if (kind === 'notes') {
-      if (!outcome.notes) return { written: false, discarded: false, unchanged: true, conflict: false };
-      nextNotes = outcome.notes;
-    } else {
-      if (!outcome.entries) return { written: false, discarded: false, unchanged: true, conflict: false };
-      nextEntries = outcome.entries;
-    }
+    const outcome = mutator(this.notes) || {};
+    if (!outcome.notes) return { written: false, discarded: false, unchanged: true, conflict: false };
+    const nextNotes = outcome.notes;
     if (await this.detectExternalChange(path)) {
-      return this.handleConflict(nextEntries, nextNotes, key, salt, iterations, path, generation);
+      return this.handleConflict(nextNotes, path, generation);
     }
     try {
-      await this.writeEnvelope(nextEntries, key, salt, iterations, path, true, {
+      await this.writeEnvelope(nextNotes, path, true, {
         generation,
         guardExternal: true,
-        notes: nextNotes,
       });
     } catch (error) {
       // 加密期间同步端写入：改为另存 conflict 副本，绝不覆盖
       if (error && error.code === 'xsv-conflict') {
-        return this.handleConflict(nextEntries, nextNotes, key, salt, iterations, path, generation);
+        return this.handleConflict(nextNotes, path, generation);
       }
       throw error;
     }
     if (!active()) return { written: false, discarded: true, unchanged: false, conflict: false };
-    this.entries = nextEntries;
-    if (kind === 'notes') this.notes = nextNotes;
+    this.notes = nextNotes;
     this.rememberCurrentFileSession();
     return { written: true, discarded: false, unchanged: false, conflict: false };
   }
 
   // 冲突：原文件不动，本次改动另存副本；内存快照标记为过期，重载前禁止继续编辑
-  async handleConflict(next, nextNotes, key, salt, iterations, path, generation) {
+  async handleConflict(nextNotes, path, generation) {
     if (generation !== this.sessionGeneration || this.sessionKey === null) {
       return { written: false, discarded: true, unchanged: false, conflict: false };
     }
     const conflictPath = await this.buildConflictPath(path);
     try {
-      await this.writeEnvelope(next, key, salt, iterations, conflictPath, false, {
+      await this.writeEnvelope(nextNotes, conflictPath, false, {
         generation,
-        notes: nextNotes,
       });
     } catch (error) {
       if (error && error.discarded) {
@@ -4640,7 +4267,7 @@ class XUSecretVault extends Plugin {
     this.conflictPending = true;
     this.conflictPath = conflictPath;
     this.rememberCurrentFileSession();
-    // 明确告知：已另存副本、原文件未被覆盖；不更新 this.entries，避免继续基于旧快照编辑
+    // 明确告知：已另存副本、原文件未被覆盖；不更新内存快照，避免继续基于旧快照编辑
     new Notice(this.t('notice_conflict_saved', { path: conflictPath }), 12000);
     this.refreshViews();
     void this.scanVaultSources();
@@ -4664,11 +4291,9 @@ class XUSecretVault extends Plugin {
       const data = await this.decryptEnvelope(envelope, this.sessionKey);
       const payload = decodePayload(data);
       if (!payload) throw new Error('invalid payload');
-      this.entries = payload.entries.map((item, index) => normalizeStoredEntry(item, 'restored-' + index));
       let notes = payload.notes.map((item, index) => normalizeStoredNote(item, 'note-' + index));
       if (!notes.length) notes = [createDefaultNote()];
       this.notes = notes;
-      this.contentVersion = payload.contentVersion;
       this.knownBlobHash = await this.hashText(text);
       this.conflictPending = false;
       this.conflictPath = '';
@@ -4790,10 +4415,9 @@ class XUSecretVault extends Plugin {
               this.batch.path = path;
               continue;
             }
-            await this.writeEnvelope(outcome.entries, null, outcome.salt, outcome.iterations, path, false, {
+            await this.writeEnvelope(outcome.notes, path, false, {
               generation,
               v3Ctx: outcome.ctx,
-              notes: outcome.notes,
             });
             completed.push(path);
             this.batch.completed = completed.slice();
@@ -4854,24 +4478,15 @@ class XUSecretVault extends Plugin {
     try {
       const text = await this.app.vault.adapter.read(paths[0]);
       const envelope = this.parseEnvelope(text);
-      if (Number(envelope.formatVersion) === FORMAT_VERSION) {
-        const saltBase64 = String(envelope.kdf.salt);
-        const iterations = Number(envelope.kdf.iterations);
-        const kek = await this.deriveKey(password, base64ToBytes(saltBase64), iterations);
-        await unwrapRawKey(
-          this.requireCrypto(),
-          kek,
-          envelope.wrappedDek,
-          buildWrapAadV3('password', FORMAT_VERSION, KDF_ALGO, iterations, saltBase64, CIPHER_ALGO)
-        );
-      } else {
-        const key = await this.deriveKey(
-          password,
-          base64ToBytes(envelope.kdf.salt),
-          Number(envelope.kdf.iterations)
-        );
-        await this.decryptEnvelope(envelope, key);
-      }
+      const saltBase64 = String(envelope.kdf.salt);
+      const iterations = Number(envelope.kdf.iterations);
+      const kek = await this.deriveKey(password, base64ToBytes(saltBase64), iterations);
+      await unwrapRawKey(
+        this.requireCrypto(),
+        kek,
+        envelope.wrappedDek,
+        buildWrapAadV3('password', FORMAT_VERSION, KDF_ALGO, iterations, saltBase64, CIPHER_ALGO)
+      );
       return true;
     } catch (error) {
       return false;
@@ -4897,50 +4512,31 @@ class XUSecretVault extends Plugin {
     const result = await this.runBatchFileJob('change-password', async (path, text) => {
       const cryptoObj = this.requireCrypto();
       const envelope = this.parseEnvelope(text);
-      const formatVersion = Number(envelope.formatVersion);
+      const saltBase64 = String(envelope.kdf.salt);
+      const iterations = Number(envelope.kdf.iterations);
+      const oldKek = await this.deriveKey(oldNormalized, base64ToBytes(saltBase64), iterations);
       let rawDek;
       let rawMasterKey;
-      let fileId;
-      let recovery = null;
-      let recoveryCode = null;
-      let data;
-      if (formatVersion === FORMAT_VERSION) {
-        const saltBase64 = String(envelope.kdf.salt);
-        const iterations = Number(envelope.kdf.iterations);
-        const oldKek = await this.deriveKey(oldNormalized, base64ToBytes(saltBase64), iterations);
-        try {
-          rawDek = await unwrapRawKey(
-            cryptoObj,
-            oldKek,
-            envelope.wrappedDek,
-            buildWrapAadV3('password', FORMAT_VERSION, KDF_ALGO, iterations, saltBase64, CIPHER_ALGO)
-          );
-          rawMasterKey = await unwrapRawKey(
-            cryptoObj,
-            oldKek,
-            envelope.wrappedMasterKey,
-            buildWrapAadV3('master', FORMAT_VERSION, KDF_ALGO, iterations, saltBase64, CIPHER_ALGO)
-          );
-        } catch (error) {
-          throw new Error(this.t('err_old_password_wrong'));
-        }
-        data = await this.decryptEnvelope(envelope, rawDek);
-        fileId = base64ToBytes(envelope.fileId);
-        recovery = envelope.recovery || null;
-        recoveryCode = envelope.recoveryCode || null;
-      } else {
-        const oldKey = await this.deriveKey(
-          oldNormalized,
-          base64ToBytes(envelope.kdf.salt),
-          Number(envelope.kdf.iterations)
+      try {
+        rawDek = await unwrapRawKey(
+          cryptoObj,
+          oldKek,
+          envelope.wrappedDek,
+          buildWrapAadV3('password', FORMAT_VERSION, KDF_ALGO, iterations, saltBase64, CIPHER_ALGO)
         );
-        data = await this.decryptEnvelope(envelope, oldKey);
-        rawDek = randomBytes(cryptoObj, DEK_BYTES);
-        rawMasterKey = this.rawMasterKey || randomBytes(cryptoObj, MASTER_KEY_BYTES);
-        fileId = randomBytes(cryptoObj, FILE_ID_BYTES);
-        recovery = this.sessionRecovery;
-        recoveryCode = this.sessionRecoveryCode;
+        rawMasterKey = await unwrapRawKey(
+          cryptoObj,
+          oldKek,
+          envelope.wrappedMasterKey,
+          buildWrapAadV3('master', FORMAT_VERSION, KDF_ALGO, iterations, saltBase64, CIPHER_ALGO)
+        );
+      } catch (error) {
+        throw new Error(this.t('err_old_password_wrong'));
       }
+      const data = await this.decryptEnvelope(envelope, rawDek);
+      const fileId = base64ToBytes(envelope.fileId);
+      const recovery = envelope.recovery || null;
+      const recoveryCode = envelope.recoveryCode || null;
       const payload = decodePayload(data);
       if (!payload) throw new Error(this.t('err_vault_corrupt'));
       const newSalt = randomBytes(cryptoObj, SALT_BYTES);
@@ -4956,7 +4552,7 @@ class XUSecretVault extends Plugin {
         recovery,
         recoveryCode,
       };
-      if (formatVersion === FORMAT_VERSION && mode !== 'full') {
+      if (mode !== 'full') {
         // 快速档：payload 与 fileId 均不变，只重包包裹层（不重加密内容）
         ctx.payloadReuse = { iv: String(envelope.cipher.iv), payload: String(envelope.payload) };
       }
@@ -4974,10 +4570,7 @@ class XUSecretVault extends Plugin {
         recoveryCode,
       });
       return {
-        entries: payload.entries,
         notes: payload.notes,
-        salt: newSalt,
-        iterations: KDF_ITERATIONS,
         ctx,
       };
     }, { onProgress: opts.onProgress });
@@ -5004,8 +4597,6 @@ class XUSecretVault extends Plugin {
         rawMasterKey: this.rawMasterKey,
         fileId: this.sessionFileId,
         fileIdBase64: this.sessionFileIdBase64,
-        formatVersion: FORMAT_VERSION,
-        legacyKey: null,
         recovery: this.sessionRecovery,
         recoveryCode: this.sessionRecoveryCode,
         salt: this.sessionSalt,
@@ -5028,8 +4619,6 @@ class XUSecretVault extends Plugin {
         rawMasterKey: session.rawMasterKey,
         fileId: session.fileId,
         fileIdBase64: session.fileIdBase64,
-        formatVersion: FORMAT_VERSION,
-        legacyKey: null,
         recovery: session.recovery,
         recoveryCode: session.recoveryCode,
         salt: session.salt,
@@ -5064,9 +4653,6 @@ class XUSecretVault extends Plugin {
     await this.runBatchFileJob('recovery-questions', async (path, text) => {
       const cryptoObj = this.requireCrypto();
       const envelope = this.parseEnvelope(text);
-      if (Number(envelope.formatVersion) !== FORMAT_VERSION) {
-        throw new Error(this.t('err_legacy_needs_upgrade'));
-      }
       const saltBase64 = String(envelope.kdf.salt);
       const iterations = Number(envelope.kdf.iterations);
       const kek = await this.deriveKey(password, base64ToBytes(saltBase64), iterations);
@@ -5096,13 +4682,7 @@ class XUSecretVault extends Plugin {
         recovery,
         recoveryCode: envelope.recoveryCode || null,
       };
-      return {
-        entries: payload.entries,
-        notes: payload.notes,
-        salt: ctx.salt,
-        iterations,
-        ctx,
-      };
+      return { notes: payload.notes, ctx };
     });
     if (newRecovery) {
       this.sessionRecovery = newRecovery;
@@ -5137,7 +4717,6 @@ class XUSecretVault extends Plugin {
       try {
         const text = await this.app.vault.adapter.read(path);
         const envelope = this.parseEnvelope(text);
-        if (Number(envelope.formatVersion) !== FORMAT_VERSION) continue;
         if (kind === 'questions' && envelope.recovery) {
           return { path, text, envelope };
         }
@@ -5235,9 +4814,7 @@ class XUSecretVault extends Plugin {
       async (path, text) => {
         const cryptoObj = this.requireCrypto();
         const envelope = this.parseEnvelope(text);
-        if (Number(envelope.formatVersion) !== FORMAT_VERSION || !envelope.wrappedDekByMaster) {
-          throw new Error(this.t('err_legacy_needs_upgrade'));
-        }
+        if (!envelope.wrappedDekByMaster) throw new Error(this.t('err_vault_corrupt'));
         const masterKey = await importAesGcmKey(cryptoObj, pending.rawMasterKey);
         const rawDek = await unwrapRawKey(
           cryptoObj,
@@ -5272,13 +4849,7 @@ class XUSecretVault extends Plugin {
           recovery: envelope.recovery || null,
           recoveryCode: envelope.recoveryCode || null,
         });
-        return {
-          entries: payload.entries,
-          notes: payload.notes,
-          salt: newSalt,
-          iterations: KDF_ITERATIONS,
-          ctx,
-        };
+        return { notes: payload.notes, ctx };
       },
       { allowLocked: true }
     );
@@ -5372,7 +4943,6 @@ class XUSecretVault extends Plugin {
     const target = this.normalizeVaultPath(path);
     const text = await this.readVaultText(target);
     const envelope = this.parseEnvelope(text);
-    const formatVersion = Number(envelope.formatVersion);
     const iterations = Number(envelope.kdf.iterations);
     const saltBase64 = String(envelope.kdf.salt);
     const salt = base64ToBytes(saltBase64);
@@ -5389,85 +4959,47 @@ class XUSecretVault extends Plugin {
       throw discarded;
     }
     let session = null;
-    let legacy = null;
-    if (formatVersion === FORMAT_VERSION) {
-      try {
-        if (
-          cached &&
-          cached.formatVersion === FORMAT_VERSION &&
-          cached.saltBase64 === saltBase64 &&
-          cached.iterations === iterations &&
-          cached.rawDek
-        ) {
-          const dekKey = await importAesGcmKey(this.requireCrypto(), cached.rawDek);
-          const data = await this.decryptEnvelope(envelope, dekKey);
-          const payload = decodePayload(data);
-          if (!payload) throw new Error(this.t('err_vault_corrupt'));
-          session = {
-            data: payload,
-            rawDek: cached.rawDek,
-            kek: cached.kek,
-            rawMasterKey: cached.rawMasterKey,
-            salt,
-            saltBase64,
-            iterations,
-            fileId: base64ToBytes(envelope.fileId),
-            fileIdBase64: String(envelope.fileId),
-            recovery: envelope.recovery || null,
-            recoveryCode: envelope.recoveryCode || null,
-            hash: await this.hashText(text),
-          };
-        } else {
-          session = await this.openV3SessionFromEnvelope(envelope, this.sessionPassword, {
-            hash: await this.hashText(text),
-          });
-        }
-      } catch (error) {
-        // 缓存可能因外部改密码失效：重派生一次，仍失败则拒绝打开该文件
-        try {
-          if (cached) this.fileSessions.delete(target);
-          session = await this.openV3SessionFromEnvelope(envelope, this.sessionPassword, {
-            hash: await this.hashText(text),
-          });
-        } catch (retryError) {
-          const wrong = new Error(this.t('err_file_wrong_password'));
-          wrong.code = 'xsv-wrong-file-password';
-          throw wrong;
-        }
+    try {
+      if (
+        cached &&
+        cached.saltBase64 === saltBase64 &&
+        cached.iterations === iterations &&
+        cached.rawDek
+      ) {
+        const dekKey = await importAesGcmKey(this.requireCrypto(), cached.rawDek);
+        const data = await this.decryptEnvelope(envelope, dekKey);
+        const payload = decodePayload(data);
+        if (!payload) throw new Error(this.t('err_vault_corrupt'));
+        session = {
+          data: payload,
+          rawDek: cached.rawDek,
+          kek: cached.kek,
+          rawMasterKey: cached.rawMasterKey,
+          salt,
+          saltBase64,
+          iterations,
+          fileId: base64ToBytes(envelope.fileId),
+          fileIdBase64: String(envelope.fileId),
+          recovery: envelope.recovery || null,
+          recoveryCode: envelope.recoveryCode || null,
+          hash: await this.hashText(text),
+        };
+      } else {
+        session = await this.openV3SessionFromEnvelope(envelope, this.sessionPassword, {
+          hash: await this.hashText(text),
+        });
       }
-    } else {
-      let key;
-      let data;
+    } catch (error) {
+      // 缓存可能因外部改密码失效：重派生一次，仍失败则拒绝打开该文件
       try {
-        key = await this.deriveKey(this.sessionPassword, salt, iterations);
-        data = await this.decryptEnvelope(envelope, key);
-      } catch (error) {
+        if (cached) this.fileSessions.delete(target);
+        session = await this.openV3SessionFromEnvelope(envelope, this.sessionPassword, {
+          hash: await this.hashText(text),
+        });
+      } catch (retryError) {
         const wrong = new Error(this.t('err_file_wrong_password'));
         wrong.code = 'xsv-wrong-file-password';
         throw wrong;
-      }
-      legacy = {
-        data: decodePayload(data),
-        key,
-        salt,
-        saltBase64,
-        iterations,
-        formatVersion,
-        hash: await this.hashText(text),
-      };
-      if (!legacy.data) throw new Error(this.t('err_vault_corrupt'));
-      try {
-        session = await this.migrateLegacyEnvelopeToV3(
-          target,
-          envelope,
-          legacy.data,
-          this.sessionPassword,
-          generation
-        );
-        session.hash = await this.hashText(await this.readVaultText(target));
-      } catch (error) {
-        if (error && error.discarded) throw error;
-        console.error('[' + PLUGIN_ID + '] switch-file upgrade failed:', error);
       }
     }
     if (generation !== undefined && generation !== this.sessionGeneration) {
@@ -5476,67 +5008,35 @@ class XUSecretVault extends Plugin {
       throw discarded;
     }
     this.rememberCurrentFileSession();
-    if (session) {
-      await this.applyV3Session(
-        Object.assign({}, session, { password: this.sessionPassword })
-      );
-      this.reverifyChallenge = await this.buildReverifyChallenge(
-        this.sessionKek,
-        this.sessionSalt,
-        this.sessionIterations
-      );
-      this.fileSessions.set(target, {
-        key: this.sessionKey,
-        kek: this.sessionKek,
-        rawDek: this.rawDek,
-        rawMasterKey: this.rawMasterKey,
-        fileId: this.sessionFileId,
-        fileIdBase64: this.sessionFileIdBase64,
-        formatVersion: FORMAT_VERSION,
-        legacyKey: null,
-        recovery: this.sessionRecovery,
-        recoveryCode: this.sessionRecoveryCode,
-        salt: this.sessionSalt,
-        saltBase64: bytesToBase64(this.sessionSalt),
-        iterations: this.sessionIterations,
-        hash: this.knownBlobHash,
-        conflictPending: !!(cached && cached.conflictPending),
-        conflictPath: cached && cached.conflictPath ? cached.conflictPath : '',
-      });
-    } else {
-      this.applyLegacySession(Object.assign({}, legacy, { password: this.sessionPassword }));
-      this.reverifyChallenge = await this.buildReverifyChallenge(
-        legacy.key,
-        legacy.salt,
-        legacy.iterations,
-        buildAad(AAD_PREFIX, legacy.formatVersion, KDF_ALGO, legacy.iterations, legacy.saltBase64, CIPHER_ALGO)
-      );
-      this.fileSessions.set(target, {
-        key: legacy.key,
-        kek: null,
-        rawDek: null,
-        rawMasterKey: null,
-        fileId: null,
-        fileIdBase64: '',
-        formatVersion: legacy.formatVersion,
-        legacyKey: legacy.key,
-        recovery: null,
-        recoveryCode: null,
-        salt: legacy.salt,
-        saltBase64: legacy.saltBase64,
-        iterations: legacy.iterations,
-        hash: legacy.hash,
-        conflictPending: !!(cached && cached.conflictPending),
-        conflictPath: cached && cached.conflictPath ? cached.conflictPath : '',
-      });
-    }
+    await this.applyV3Session(
+      Object.assign({}, session, { password: this.sessionPassword })
+    );
+    this.reverifyChallenge = await this.buildReverifyChallenge(
+      this.sessionKek,
+      this.sessionSalt,
+      this.sessionIterations
+    );
+    this.fileSessions.set(target, {
+      key: this.sessionKey,
+      kek: this.sessionKek,
+      rawDek: this.rawDek,
+      rawMasterKey: this.rawMasterKey,
+      fileId: this.sessionFileId,
+      fileIdBase64: this.sessionFileIdBase64,
+      recovery: this.sessionRecovery,
+      recoveryCode: this.sessionRecoveryCode,
+      salt: this.sessionSalt,
+      saltBase64: bytesToBase64(this.sessionSalt),
+      iterations: this.sessionIterations,
+      hash: this.knownBlobHash,
+      conflictPending: !!(cached && cached.conflictPending),
+      conflictPath: cached && cached.conflictPath ? cached.conflictPath : '',
+    });
     let notes = this.notes.map((item, index) => normalizeStoredNote(item, 'note-' + index));
     if (!notes.length) notes = [createDefaultNote()];
     this.notes = notes;
-    this.entries = this.entries.map((item, index) => normalizeStoredEntry(item, 'restored-' + index));
     this.selectedFilePath = target;
     this.selectedVaultPath = '';
-    this.knownBlobHash = session ? this.knownBlobHash : legacy.hash;
     this.conflictPending = !!(cached && cached.conflictPending);
     this.conflictPath = cached && cached.conflictPath ? cached.conflictPath : '';
     this.settings.selectedFile = target;
@@ -5642,17 +5142,16 @@ class XUSecretVault extends Plugin {
         recovery: this.sessionRecovery,
         recoveryCode: this.sessionRecoveryCode,
       };
-      await this.writeEnvelope([], null, salt, KDF_ITERATIONS, target, true, {
+      await this.writeEnvelope(notes, target, true, {
         generation,
         mustNotExist: true,
-        notes,
         v3Ctx: ctx,
       });
       const writtenText = await this.readVaultText(target);
       // 新文件成为当前文件：旧文件状态先存回其独立记录
       this.rememberCurrentFileSession();
       await this.applyV3Session({
-        data: { entries: [], notes, contentVersion: CONTENT_VERSION },
+        data: { notes },
         rawDek,
         kek,
         rawMasterKey,
@@ -5678,8 +5177,6 @@ class XUSecretVault extends Plugin {
         rawMasterKey,
         fileId,
         fileIdBase64: bytesToBase64(fileId),
-        formatVersion: FORMAT_VERSION,
-        legacyKey: null,
         recovery: this.sessionRecovery,
         recoveryCode: this.sessionRecoveryCode,
         salt,
@@ -5789,7 +5286,6 @@ class XUSecretVault extends Plugin {
         this.settings.selectedFile = '';
         this.sessionKey = null;
         this.sessionSalt = null;
-        this.entries = [];
         this.notes = [];
         this.knownBlobHash = null;
         this.conflictPending = false;
@@ -5867,12 +5363,8 @@ class XUSecretVault extends Plugin {
       ? await this.buildRecoveryBlock(rawMasterKey, questions, answers)
       : null;
     const recoveryCodeBlock = await this.buildRecoveryCodeBlock(rawMasterKey, recoveryCode);
-    // 首次创建落在新目录下的默认文件；旧版 <vault>/xu-secrets.enc 已存在时不会走到这里
-    const configured = this.normalizeVaultPath(this.settings.vaultPath);
-    const path =
-      configured && configured !== DEFAULT_VAULT_PATH
-        ? configured
-        : this.defaultVaultFilePath();
+    // 首次创建只落在当前目录下的默认文件
+    const path = this.defaultVaultFilePath();
     this.selectedVaultPath = '';
     // 已存在同名文件时拒绝创建，避免覆盖旧库；writeEnvelope 在 rename 前还会再查一次，堵住 exists→rename 竞态
     if (await this.app.vault.adapter.exists(path)) throw new Error(this.t('err_vault_exists'));
@@ -5887,15 +5379,14 @@ class XUSecretVault extends Plugin {
       recovery,
       recoveryCode: recoveryCodeBlock,
     };
-    await this.writeEnvelope([], null, salt, KDF_ITERATIONS, path, true, {
+    await this.writeEnvelope(initialNotes, path, true, {
       generation: this.sessionGeneration,
       mustNotExist: true,
-      notes: initialNotes,
       v3Ctx: ctx,
     });
     this.sessionGeneration += 1;
     await this.applyV3Session({
-      data: { entries: [], notes: initialNotes, contentVersion: CONTENT_VERSION },
+      data: { notes: initialNotes },
       rawDek,
       kek,
       rawMasterKey,
@@ -5920,8 +5411,6 @@ class XUSecretVault extends Plugin {
       rawMasterKey,
       fileId,
       fileIdBase64: bytesToBase64(fileId),
-      formatVersion: FORMAT_VERSION,
-      legacyKey: null,
       recovery,
       recoveryCode: recoveryCodeBlock,
       salt,
@@ -6027,53 +5516,6 @@ class XUSecretVault extends Plugin {
     );
   }
 
-  // 把 v1/v2 文件迁移到 v3：成功时保留 .bak，失败时 writeEnvelope 会恢复原字节
-  async migrateLegacyEnvelopeToV3(path, envelope, data, password, generation, options) {
-    const opts = options || {};
-    const cryptoObj = this.requireCrypto();
-    const saltBase64 = String(envelope.kdf.salt);
-    const salt = base64ToBytes(saltBase64);
-    const iterations = Number(envelope.kdf.iterations);
-    const kek = await this.deriveKey(password, salt, iterations);
-    const rawDek = randomBytes(cryptoObj, DEK_BYTES);
-    const rawMasterKey = this.rawMasterKey || randomBytes(cryptoObj, MASTER_KEY_BYTES);
-    const fileId = randomBytes(cryptoObj, FILE_ID_BYTES);
-    const ctx = {
-      rawDek,
-      kek,
-      salt,
-      iterations,
-      fileId,
-      rawMasterKey,
-      recovery: this.sessionRecovery,
-      recoveryCode: this.sessionRecoveryCode,
-    };
-    const notes = data.notes || [];
-    await this.writeEnvelope(data.entries || [], null, salt, iterations, path, true, {
-      generation,
-      v3Ctx: ctx,
-      notes,
-      keepBackup: true,
-    });
-    const text = await this.readVaultText(path);
-    return {
-      data,
-      rawDek,
-      kek,
-      rawMasterKey,
-      salt,
-      saltBase64,
-      iterations,
-      fileId,
-      fileIdBase64: bytesToBase64(fileId),
-      formatVersion: FORMAT_VERSION,
-      recovery: ctx.recovery || null,
-      recoveryCode: ctx.recoveryCode || null,
-      hash: await this.hashText(text),
-      migrated: true,
-    };
-  }
-
   // 统一失败口径：文件缺失/JSON 畸形/base64 损坏/密码错误都 return false，不抛原始异常
   // 唯一例外：未知版本明确提示「版本不支持」，避免被误读成密码错误
   async unlock(password) {
@@ -6094,74 +5536,15 @@ class XUSecretVault extends Plugin {
       }
       const text = await this.readVaultText(path);
       const envelope = this.parseEnvelope(text);
-      const formatVersion = Number(envelope.formatVersion);
-      const previousMasterKey = this.rawMasterKey;
-      const previousRecovery = this.sessionRecovery;
-      const previousRecoveryCode = this.sessionRecoveryCode;
       this.sessionGeneration += 1;
       const generation = this.sessionGeneration;
       let session = null;
-      let legacy = null;
-      if (formatVersion === FORMAT_VERSION) {
-        try {
-          session = await this.openV3SessionFromEnvelope(envelope, password);
-        } catch (error) {
-          this.registerUnlockFailure();
-          this.lastUnlockError = this.t('err_unlock_failed');
-          return false;
-        }
-      } else {
-        const saltBase64 = String(envelope.kdf.salt);
-        const salt = base64ToBytes(saltBase64);
-        const iterations = Number(envelope.kdf.iterations);
-        let key;
-        let data;
-        try {
-          key = await this.deriveKey(password, salt, iterations);
-          data = await this.decryptEnvelope(envelope, key);
-          if (!decodePayload(data)) throw new Error('invalid payload');
-        } catch (error) {
-          this.registerUnlockFailure();
-          this.lastUnlockError = this.t('err_unlock_failed');
-          return false;
-        }
-        legacy = {
-          data: decodePayload(data),
-          key,
-          salt,
-          saltBase64,
-          iterations,
-          formatVersion,
-          hash: await this.hashText(text),
-        };
-        // 迁移期间让 writeEnvelope 能用本次 generation；失败则保持原字节并继续以旧格式工作
-        this.rawMasterKey = previousMasterKey;
-        this.sessionRecovery = previousRecovery;
-        this.sessionRecoveryCode = previousRecoveryCode;
-        try {
-          session = await this.migrateLegacyEnvelopeToV3(
-            path,
-            envelope,
-            legacy.data,
-            password,
-            generation
-          );
-          session.hash = await this.hashText(await this.readVaultText(path));
-          new Notice(
-            this.t(formatVersion === LEGACY_FORMAT_VERSION ? 'notice_upgraded_v1' : 'notice_upgraded_v2'),
-            8000
-          );
-        } catch (error) {
-          if (error && error.discarded) {
-            // 锁定中断：本次解锁不再继续
-            return false;
-          }
-          console.error('[' + PLUGIN_ID + '] legacy upgrade failed:', error);
-          if (!this.v1UpgradeWarned) {
-            this.v1UpgradeWarned = true;
-            new Notice(this.t('notice_upgrade_failed'), 8000);
-          }
-        }
+      try {
+        session = await this.openV3SessionFromEnvelope(envelope, password);
+      } catch (error) {
+        this.registerUnlockFailure();
+        this.lastUnlockError = this.t('err_unlock_failed');
+        return false;
       }
 
       this.failureCount = 0;
@@ -6171,72 +5554,31 @@ class XUSecretVault extends Plugin {
       this.stopCountdown();
       this.hiddenAt = 0;
       this.hiddenAtWall = 0;
-      let entries;
       let notes;
-      if (session) {
-        await this.applyV3Session(Object.assign({}, session, { password: normalizePassword(password), hash: session.hash != null ? session.hash : await this.hashText(text) }));
-        entries = this.entries;
-        notes = this.notes;
-        this.sessionGeneration = generation;
-        this.reverifyChallenge = await this.buildReverifyChallenge(
-          this.sessionKek,
-          this.sessionSalt,
-          this.sessionIterations
-        );
-        this.fileSessions.set(path, {
-          key: this.sessionKey,
-          kek: this.sessionKek,
-          rawDek: this.rawDek,
-          rawMasterKey: this.rawMasterKey,
-          fileId: this.sessionFileId,
-          fileIdBase64: this.sessionFileIdBase64,
-          formatVersion: FORMAT_VERSION,
-          legacyKey: null,
-          recovery: this.sessionRecovery,
-          recoveryCode: this.sessionRecoveryCode,
-          salt: this.sessionSalt,
-          saltBase64: bytesToBase64(this.sessionSalt),
-          iterations: this.sessionIterations,
-          hash: this.knownBlobHash,
-          conflictPending: false,
-          conflictPath: '',
-        });
-      } else {
-        this.applyLegacySession(Object.assign({}, legacy, { password: normalizePassword(password) }));
-        entries = this.entries;
-        notes = this.notes;
-        this.reverifyChallenge = await this.buildReverifyChallenge(
-          legacy.key,
-          legacy.salt,
-          legacy.iterations,
-          buildAad(
-            AAD_PREFIX,
-            legacy.formatVersion,
-            KDF_ALGO,
-            legacy.iterations,
-            legacy.saltBase64,
-            CIPHER_ALGO
-          )
-        );
-        this.fileSessions.set(path, {
-          key: legacy.key,
-          kek: null,
-          rawDek: null,
-          rawMasterKey: null,
-          fileId: null,
-          fileIdBase64: '',
-          formatVersion: legacy.formatVersion,
-          legacyKey: legacy.key,
-          recovery: null,
-          recoveryCode: null,
-          salt: legacy.salt,
-          saltBase64: legacy.saltBase64,
-          iterations: legacy.iterations,
-          hash: legacy.hash,
-          conflictPending: false,
-          conflictPath: '',
-        });
-      }
+      await this.applyV3Session(Object.assign({}, session, { password: normalizePassword(password), hash: session.hash != null ? session.hash : await this.hashText(text) }));
+      notes = this.notes;
+      this.sessionGeneration = generation;
+      this.reverifyChallenge = await this.buildReverifyChallenge(
+        this.sessionKek,
+        this.sessionSalt,
+        this.sessionIterations
+      );
+      this.fileSessions.set(path, {
+        key: this.sessionKey,
+        kek: this.sessionKek,
+        rawDek: this.rawDek,
+        rawMasterKey: this.rawMasterKey,
+        fileId: this.sessionFileId,
+        fileIdBase64: this.sessionFileIdBase64,
+        recovery: this.sessionRecovery,
+        recoveryCode: this.sessionRecoveryCode,
+        salt: this.sessionSalt,
+        saltBase64: bytesToBase64(this.sessionSalt),
+        iterations: this.sessionIterations,
+        hash: this.knownBlobHash,
+        conflictPending: false,
+        conflictPath: '',
+      });
       if (!notes.length) {
         notes = [createDefaultNote()];
         this.notes = notes;
@@ -6340,14 +5682,10 @@ class XUSecretVault extends Plugin {
     this.rawMasterKey = null;
     this.sessionFileId = null;
     this.sessionFileIdBase64 = '';
-    this.sessionFormatVersion = FORMAT_VERSION;
     this.sessionRecovery = null;
     this.sessionRecoveryCode = null;
-    this.sessionLegacyKey = null;
     this.pendingRecovery = null;
-    this.entries = [];
     this.notes = [];
-    this.contentVersion = 0;
     this.idleDeadline = 0;
     this.idleDeadlineWall = 0;
     this.knownBlobHash = null;
@@ -6390,76 +5728,6 @@ class XUSecretVault extends Plugin {
     } catch (error) {
       console.error('[' + PLUGIN_ID + '] clear view screens failed:', error);
     }
-  }
-
-  /* ---------------- 条目 CRUD ---------------- */
-
-  assertUnlocked() {
-    if (!this.isUnlocked()) throw new Error(this.t('notice_unlock_first'));
-    // 遮罩/挂起期间必须重新验证后才能读写
-    if (this.suspended) throw new Error(this.t('err_suspended'));
-    if (this.conflictPending) throw new Error(this.t('err_conflict_editing_blocked'));
-    // 冲突副本只读：写入副本会在锁定后静默丢弃，因此所有写操作都同一文案拒绝
-    if (this.isReadOnlyCopy()) throw new Error(this.t('err_conflict_copy_readonly'));
-    this.touchActivity();
-  }
-
-  async addEntry(input) {
-    this.assertUnlocked();
-    const base = normalizeEntryInput(input);
-    const now = new Date().toISOString();
-    const entry = Object.assign(
-      {
-        id: this.newEntryId(),
-        createdAt: now,
-        updatedAt: now,
-      },
-      base
-    );
-    const result = await this.commitEntries((current) => ({ entries: current.concat([entry]) }));
-    if (!result.written) return false;
-    return entry;
-  }
-
-  async updateEntry(id, input) {
-    this.assertUnlocked();
-    const base = normalizeEntryInput(input);
-    // 查找与比对都放进串行队列，避免并发保存拿到过期快照后互相覆盖
-    const result = await this.commitEntries((current) => {
-      const index = current.findIndex((entry) => entry.id === id);
-      if (index < 0) throw new Error(this.t('err_vault_corrupt'));
-      const previous = current[index];
-      const unchanged =
-        previous.name === base.name &&
-        previous.type === base.type &&
-        previous.content === base.content &&
-        previous.note === base.note &&
-        JSON.stringify(previous.tags) === JSON.stringify(base.tags);
-      if (unchanged) return { entries: null };
-      const next = current.slice();
-      next[index] = Object.assign({}, previous, base, { updatedAt: new Date().toISOString() });
-      return { entries: next };
-    });
-    if (result.unchanged) return 'unchanged';
-    if (!result.written) return false;
-    return true;
-  }
-
-  async deleteEntry(id) {
-    this.assertUnlocked();
-    const result = await this.commitEntries((current) => {
-      const next = current.filter((entry) => entry.id !== id);
-      if (next.length === current.length) return { entries: null };
-      return { entries: next };
-    });
-    if (result.unchanged || !result.written) return false;
-    return true;
-  }
-
-  newEntryId() {
-    const cryptoObj = this.requireCrypto();
-    if (typeof cryptoObj.randomUUID === 'function') return cryptoObj.randomUUID();
-    return Array.from(randomBytes(cryptoObj, 16), (byte) => byte.toString(16).padStart(2, '0')).join('');
   }
 
   /* ---------------- 剪贴板与自动锁定 ---------------- */

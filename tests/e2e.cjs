@@ -5,7 +5,6 @@ const fs = require('fs');
 const path = require('path');
 const Module = require('module');
 const { webcrypto } = require('crypto');
-const { subtle } = webcrypto;
 
 const MAIN = path.join(__dirname, '..', 'main.js');
 const VAULT_PATH = 'xu-secrets/我的密钥.enc';
@@ -76,76 +75,6 @@ function bakFiles() {
 
 function conflictFiles() {
   return Array.from(fileStore.keys()).filter((key) => key.indexOf('.conflict-') >= 0);
-}
-
-// 手工构造 v1（0.1.0）信封：AAD = xsv-aad-v1|1|PBKDF2-SHA512|600000|salt（不含 cipher.algo）
-async function buildLegacyV1Envelope(password, entries) {
-  const salt = webcrypto.getRandomValues(new Uint8Array(16));
-  const material = await subtle.importKey(
-    'raw',
-    new TextEncoder().encode(password.normalize('NFC')),
-    { name: 'PBKDF2' },
-    false,
-    ['deriveKey']
-  );
-  const key = await subtle.deriveKey(
-    { name: 'PBKDF2', salt, iterations: 600000, hash: 'SHA-512' },
-    material,
-    { name: 'AES-GCM', length: 256 },
-    false,
-    ['encrypt']
-  );
-  const iv = webcrypto.getRandomValues(new Uint8Array(12));
-  const aad = new TextEncoder().encode(
-    ['xsv-aad-v1', 1, 'PBKDF2-SHA512', '600000', toBase64(salt)].join('|')
-  );
-  const plaintext = JSON.stringify({ version: 1, entries });
-  const ciphertext = await subtle.encrypt(
-    { name: 'AES-GCM', iv, additionalData: aad, tagLength: 128 },
-    key,
-    new TextEncoder().encode(plaintext)
-  );
-  return {
-    formatVersion: 1,
-    kdf: { algo: 'PBKDF2-SHA512', iterations: 600000, salt: toBase64(salt) },
-    cipher: { algo: 'AES-256-GCM', iv: toBase64(iv) },
-    payload: toBase64(ciphertext),
-  };
-}
-
-// 手工构造 v2 信封，但载荷只有 entries（没有 notes / contentVersion），用于验证旧结构兼容
-async function buildV2EnvelopeWithoutNotes(password, entries) {
-  const salt = webcrypto.getRandomValues(new Uint8Array(16));
-  const material = await subtle.importKey(
-    'raw',
-    new TextEncoder().encode(password.normalize('NFC')),
-    { name: 'PBKDF2' },
-    false,
-    ['deriveKey']
-  );
-  const key = await subtle.deriveKey(
-    { name: 'PBKDF2', salt, iterations: 600000, hash: 'SHA-512' },
-    material,
-    { name: 'AES-GCM', length: 256 },
-    false,
-    ['encrypt']
-  );
-  const iv = webcrypto.getRandomValues(new Uint8Array(12));
-  const aad = new TextEncoder().encode(
-    ['xsv-aad-v2', 2, 'PBKDF2-SHA512', '600000', toBase64(salt), 'AES-256-GCM'].join('|')
-  );
-  const plaintext = JSON.stringify({ version: 2, entries });
-  const ciphertext = await subtle.encrypt(
-    { name: 'AES-GCM', iv, additionalData: aad, tagLength: 128 },
-    key,
-    new TextEncoder().encode(plaintext)
-  );
-  return {
-    formatVersion: 2,
-    kdf: { algo: 'PBKDF2-SHA512', iterations: 600000, salt: toBase64(salt) },
-    cipher: { algo: 'AES-256-GCM', iv: toBase64(iv) },
-    payload: toBase64(ciphertext),
-  };
 }
 
 /* ---------------- 极简 DOM 桩 ---------------- */
@@ -597,20 +526,7 @@ try {
     minAppVersion: '1.13.0',
   });
   activePlugin = plugin;
-  plugin.settings.vaultPath = VAULT_PATH;
-  // 旧版侧栏实例：模拟 0.2.1 遗留的侧栏 leaf，启动时应被清理，不再复活成第二个入口
-  const legacyLeaf = {
-    app,
-    view: { getViewType: () => 'xu-secret-vault-view' },
-    detach: () => {
-      const index = leaves.indexOf(legacyLeaf);
-      if (index >= 0) leaves.splice(index, 1);
-    },
-  };
-  leaves.push(legacyLeaf);
   await plugin.onload();
-  ok(!leaves.includes(legacyLeaf), '启动时清理旧侧栏视图 leaf（不会复活成侧栏）');
-  ok(plugin.__viewFactories['xu-secret-vault-view'] === undefined, '不再注册旧侧栏视图类型');
   ok(plugin.__viewFactories['xu-secret-vault-page'] !== undefined, '注册了整页视图类型');
 
   const restart = () => {
@@ -732,7 +648,7 @@ try {
   ok(plugin.isUnlocked(), '创建后自动解锁');
   ok(plugin.sessionKey.extractable === false, '会话密钥 non-extractable');
   ok(plugin.sessionSalt.length === 16, '盐为 16 字节');
-  ok(plugin.entries.length === 0, '新保险库条目为空');
+  ok(plugin.notes.length === 1, '新保险库只有一篇默认笔记');
   ok(plugin.settings.initializedPath === VAULT_PATH, '记录已初始化路径（用于区分首次使用与文件缺失）');
 
   const env0 = JSON.parse(fileStore.get(VAULT_PATH));
@@ -1094,29 +1010,21 @@ try {
   fileStore.delete(VAULT_PATH + '.tmp-20200101-000000-toolong123');
   fileStore.delete(VAULT_PATH + '.tmp-' + nowStamp + '-abcdef12');
 
-  // 2) 条目数据层：0.3.0 起条目 CRUD 界面已下线，直接用插件 API 准备引用数据
-  const saltBeforeAdd = JSON.parse(fileStore.get(VAULT_PATH)).kdf.salt;
-  const alphaEntry = await plugin.addEntry({
-    name: 'Alpha',
-    type: 'password',
-    content: SECRET_ONE,
-    tags: ['work', 'cloud'],
-    note: 'primary credential',
-  });
-  ok(!!alphaEntry && typeof alphaEntry.id === 'string', '数据层新增条目返回带 id 的对象');
-  ok(plugin.entries.length === 1, '新增后内存中有一条条目');
-  ok(plugin.entries[0].name === 'Alpha', '条目名称已保存');
-  ok(plugin.entries[0].content === SECRET_ONE, '条目内容已保存在内存');
-  ok(plugin.entries[0].tags.join(',') === 'work,cloud', '标签按数组保存');
+  // 2) 笔记数据层：首次保存走原子写链路
+  const saltBeforeSave = JSON.parse(fileStore.get(VAULT_PATH)).kdf.salt;
+  const NOTE_PLAIN = '账号表\n\n| 名称 | 备注 |\n| --- | --- |\n| Alpha | ' + SECRET_TWO + ' |';
+  const saveResult = await plugin.saveNote('note-primary', NOTE_PLAIN);
+  ok(saveResult && saveResult.written === true, '保存笔记触发写盘');
+  ok(plugin.notes.length === 1 && plugin.notes[0].body === NOTE_PLAIN, '笔记正文已写入内存');
   const env1 = JSON.parse(fileStore.get(VAULT_PATH));
-  ok(env1.cipher.iv !== env0.cipher.iv, '新增写盘生成了新的 IV');
-  ok(env1.kdf.salt === saltBeforeAdd, '同一主密码会话内盐保持不变');
+  ok(env1.cipher.iv !== env0.cipher.iv, '保存写盘生成了新的 IV');
+  ok(env1.kdf.salt === saltBeforeSave, '同一主密码会话内盐保持不变');
   ok(!fileStore.has(VAULT_PATH + '.bak'), '目标已存在时首次保存成功替换且不残留 .bak');
   ok(tmpFiles().length === 0, '首次保存不残留 .tmp');
+  ok(String(fileStore.get(VAULT_PATH)).indexOf(SECRET_TWO) < 0, '负向：密文 blob 不含笔记明文');
 
-  // 3) 界面只剩笔记：条目明文不渲染，条目管理入口与模式切换全部下线
+  // 3) 界面只剩笔记：条目管理入口与模式切换全部下线
   view.render();
-  ok(String(textOf(view.contentEl)).indexOf(SECRET_ONE) < 0, '负向：界面不显示条目明文');
   ok(!findButton(view.contentEl, '新增'), '不再提供新增条目入口');
   ok(!findButton(view.contentEl, '编辑'), '不再提供编辑条目入口');
   ok(!findButton(view.contentEl, '删除'), '不再提供删除条目入口');
@@ -1137,35 +1045,12 @@ try {
   await plugin.clearClipboardIfOwned(false);
   clipboard = '';
 
-  // 5) 数据层更新条目：写盘换 IV，界面与磁盘都不残留明文
-  const updateResult = await plugin.updateEntry(alphaEntry.id, {
-    name: 'Alpha',
-    type: 'password',
-    content: SECRET_TWO,
-    tags: ['work', 'cloud'],
-    note: 'primary credential',
-  });
-  ok(updateResult !== 'unchanged', '内容变化时 updateEntry 触发写盘');
-  ok(plugin.entries[0].content === SECRET_TWO, '更新后的内容已写入内存');
+  // 5) 第二次保存：写盘换 IV，界面与磁盘都不残留明文
+  await plugin.saveNote('note-primary', NOTE_PLAIN + '\n\n第二行');
   const env2 = JSON.parse(fileStore.get(VAULT_PATH));
-  ok(env2.cipher.iv !== env1.cipher.iv, '更新写盘生成了新的 IV');
+  ok(env2.cipher.iv !== env1.cipher.iv, '再次保存生成了新的 IV');
   ok(!fileStore.has(VAULT_PATH + '.bak') && tmpFiles().length === 0, '连续保存不残留 .bak / .tmp');
-  ok(String(fileStore.get(VAULT_PATH)).indexOf(SECRET_TWO) < 0, '负向：密文 blob 不含条目明文（更新后）');
-  ok(String(fileStore.get(VAULT_PATH)).indexOf(SECRET_ONE) < 0, '负向：密文 blob 不含旧明文');
-  ok(
-    (await plugin.updateEntry(alphaEntry.id, {
-      name: 'Alpha',
-      type: 'password',
-      content: SECRET_TWO,
-      tags: ['work', 'cloud'],
-      note: 'primary credential',
-    })) === 'unchanged',
-    '内容未变化时 updateEntry 不写盘'
-  );
-
-  // 5b) 准备一篇含明文的笔记，供锁定 / 遮罩 / 整页 DOM 断言使用
-  const NOTE_PLAIN = '账号表\n\n| 名称 | 备注 |\n| --- | --- |\n| Alpha | ' + SECRET_TWO + ' |';
-  await plugin.saveNote('note-primary', NOTE_PLAIN);
+  ok(String(fileStore.get(VAULT_PATH)).indexOf(SECRET_TWO) < 0, '负向：密文 blob 不含笔记明文（更新后）');
   view.render();
   ok(String(textOf(view.contentEl)).indexOf(SECRET_TWO) >= 0, '笔记正文的明文在整页渲染区可见');
 
@@ -1178,7 +1063,6 @@ try {
   notices.length = 0;
   plugin.lock();
   ok(plugin.sessionKey === null, '锁定后 CryptoKey 已丢弃');
-  ok(plugin.entries.length === 0, '锁定后内存条目集合已清空');
   ok(plugin.notes.length === 0, '锁定后内存笔记集合已清空');
   ok(String(textOf(view.contentEl)).indexOf(SECRET_TWO) < 0, '负向：锁定后整页 DOM 不含明文');
   ok(!findAll(view.contentEl, (el) => el.hasClass('xsv-note-body')).length, '锁定后笔记渲染区被移除');
@@ -1313,7 +1197,7 @@ try {
   const unlockStart = Date.now();
   ok((await unlockFresh(MASTER)) === true, '正确主密码重新解锁成功');
   const unlockMs = Date.now() - unlockStart;
-  ok(plugin.entries.length === 1 && plugin.entries[0].content === SECRET_TWO, '重新解锁后内容仍正确');
+  ok(plugin.notes.length === 1 && plugin.notes[0].body.indexOf(SECRET_TWO) >= 0, '重新解锁后内容仍正确');
   ok(plugin.sessionKey.extractable === false, '重新解锁的密钥仍 non-extractable');
 
   // 10b) 失焦：立即遮罩；倒计时内返回到点后分别自动恢复 / 锁定清屏（G-08）
@@ -1330,14 +1214,14 @@ try {
   // 遮罩期间写操作一律拒绝；条目命令已随 UI 下线
   ok(!plugin.__commands.some((command) => command.id === 'new-entry'), '新增条目命令已随 UI 下线');
   await rejects(
-    plugin.addEntry({ name: 'MaskedAdd', type: 'note', content: SECRET_ONE }),
+    plugin.saveNote('note-primary', 'MASKED-WRITE'),
     '挂起',
     '负向：遮罩期间写操作被拒绝'
   );
   clipboard = '';
   await plugin.copySecret(SECRET_TWO);
   ok(clipboard === '', '负向：遮罩期间复制被拒绝');
-  ok(plugin.entries.length === 1, '遮罩期间未写入任何新条目');
+  ok(plugin.notes.length === 1 && plugin.notes[0].body.indexOf('MASKED-WRITE') < 0, '遮罩期间未写入任何新内容');
 
   // 倒计时内回前台：自动解除遮罩，不要求重验
   documentStub.hidden = false;
@@ -1445,7 +1329,7 @@ try {
   plugin.idleDeadlineWall = Date.now() - 1;
   plugin.checkAutoLock();
   ok(plugin.sessionKey === null, '自动锁定丢弃 CryptoKey');
-  ok(plugin.entries.length === 0, '自动锁定清空内存条目');
+  ok(plugin.notes.length === 0, '自动锁定清空内存笔记');
   ok(String(textOf(view.contentEl)).indexOf(SECRET_TWO) < 0, '负向：自动锁定后面板 DOM 不含明文');
   ok(notices.some((message) => message.indexOf('自动锁定') >= 0), '自动锁定给出用户提示');
 
@@ -1482,7 +1366,7 @@ try {
   plugin.idleDeadlineWall = Date.now() - 20 * 60000;
   plugin.checkAutoLock();
   ok(plugin.sessionKey === null, '合盖唤醒后靠墙钟死线触发自动锁定');
-  ok(plugin.entries.length === 0, '合盖唤醒锁定后内存条目已清空');
+  ok(plugin.notes.length === 0, '合盖唤醒锁定后内存笔记已清空');
   ok(notices.some((message) => message.indexOf('自动锁定') >= 0), '合盖唤醒锁定给出提示');
 
   // hiddenAt 的 60 秒判定同样取墙钟：单调钟只过了 1 秒，墙钟过了 61 秒
@@ -1494,55 +1378,30 @@ try {
   plugin.hiddenAt = 0;
   plugin.hiddenAtWall = 0;
 
-  // 12) 数据层删除，再次解锁确认已删除
+  // 14) 原子写：模拟写到一半失败，旧 blob 必须完好且可解锁（D-02 / D-03）
   await unlockFresh(MASTER);
   view.render();
-  ok(plugin.entries.length === 1, '删除前内存中有一条条目');
-  const deleteResult = await plugin.deleteEntry(alphaEntry.id);
-  ok(deleteResult !== false, 'deleteEntry 成功写盘');
-  await waitFor(() => plugin.entries.length === 0, '删除条目完成');
-  ok(plugin.entries.length === 0, '条目已删除');
-  const env3Text = fileStore.get(VAULT_PATH);
-  ok(String(env3Text).indexOf(SECRET_TWO) < 0, '负向：删除后密文 blob 不含明文');
-
-  plugin.lock();
-  const unlockEmpty = await unlockFresh(MASTER);
-  ok(unlockEmpty === true && plugin.entries.length === 0, '重新解锁后确认条目已删除');
-
-  // 13) 并发保存：两次快速新增不得互相覆盖（D-04）
-  const concurrentA = plugin.addEntry({ name: 'Concurrent-A', type: 'note', content: SECRET_ONE });
-  const concurrentB = plugin.addEntry({ name: 'Concurrent-B', type: 'note', content: SECRET_THREE });
-  await Promise.all([concurrentA, concurrentB]);
-  ok(plugin.entries.length === 2, '并发两次新增都保留');
-  ok(
-    plugin.entries.some((entry) => entry.name === 'Concurrent-A') &&
-      plugin.entries.some((entry) => entry.name === 'Concurrent-B'),
-    '并发保存未丢失任何一次变更'
-  );
-  ok(tmpFiles().length === 0, '并发保存后无残留 .tmp');
-
-  // 14) 原子写：模拟写到一半失败，旧 blob 必须完好且可解锁（D-02 / D-03）
   const beforeFailure = goodText();
-  const entriesBefore = plugin.entries.length;
+  const notesBefore = plugin.notes.length;
   writeBehavior = 'throw-partial';
   await rejects(
-    plugin.addEntry({ name: 'Gamma', type: 'note', content: SECRET_THREE }),
+    plugin.saveNote('note-primary', SECRET_THREE),
     '无法写入保险库文件',
     '负向：写盘中途报错时保存被拒绝，且抛出中文文案'
   );
   writeBehavior = null;
-  ok(plugin.entries.length === entriesBefore, '写盘失败后内存数据未更新');
+  ok(plugin.notes.length === notesBefore, '写盘失败后内存数据未更新');
   ok(goodText() === beforeFailure, '写盘失败后旧 blob 未被改动');
   ok(tmpFiles().length === 0, '写盘失败后清理了 .tmp');
   plugin.lock();
   ok((await unlockFresh(MASTER)) === true, '写盘失败后旧 blob 仍可解锁');
-  ok(plugin.entries.length === entriesBefore, '旧 blob 解锁后条目数量正确');
+  ok(plugin.notes.length === notesBefore, '旧 blob 解锁后条目数量正确');
 
   // 14b) rename 后终检失败：必须回滚 .bak，且 knownBlobHash 同步修正（D-02 / 回滚）
   const beforeTerminal = goodText();
   renameCorruptOnce = true;
   await rejects(
-    plugin.addEntry({ name: 'Terminal', type: 'note', content: SECRET_ONE }),
+    plugin.saveNote('note-primary', SECRET_ONE),
     '写入校验失败',
     '负向：rename 后终检失败被识别'
   );
@@ -1550,14 +1409,14 @@ try {
   ok(goodText() === beforeTerminal, '终检失败后回滚到 .bak，旧密文恢复');
   ok(bakFiles().length === 0, '回滚成功后清理 .bak');
   ok(tmpFiles().length === 0, '终检失败后无残留 .tmp');
-  ok(plugin.entries.length === entriesBefore, '终检失败后内存条目未更新');
+  ok(plugin.notes.length === notesBefore, '终检失败后内存条目未更新');
   ok(
     (await plugin.hashText(goodText())) === plugin.knownBlobHash,
     '回滚后 knownBlobHash 已同步，避免下一次误判冲突'
   );
   plugin.lock();
   ok((await unlockFresh(MASTER)) === true, '终检回滚后旧库仍可解锁');
-  ok(plugin.entries.length === entriesBefore, '终检回滚后条目内容仍正确');
+  ok(plugin.notes.length === notesBefore, '终检回滚后条目内容仍正确');
   view.render();
 
   // 14c) 回滚失败：保留 .bak，错误文案给出可恢复路径
@@ -1566,7 +1425,7 @@ try {
   removeFailure = true;
   let rollbackError = null;
   try {
-    await plugin.addEntry({ name: 'RollbackFail', type: 'note', content: SECRET_TWO });
+    await plugin.saveNote('note-primary', SECRET_TWO);
   } catch (error) {
     rollbackError = error;
   }
@@ -1580,7 +1439,7 @@ try {
   fileStore.delete(bakPath);
   plugin.lock();
   ok((await unlockFresh(MASTER)) === true, '按恢复路径从旧密文恢复后仍可解锁');
-  ok(plugin.entries.length === entriesBefore, '恢复后条目数量正确');
+  ok(plugin.notes.length === notesBefore, '恢复后条目数量正确');
 
   // 14d) 原文件本不存在：没有 .bak，文案不得指向不存在的文件
   plugin.lock();
@@ -1605,7 +1464,7 @@ try {
   fileStore.set(VAULT_PATH, beforeRollback);
   plugin.lock();
   ok((await unlockFresh(MASTER)) === true, '恢复正式库后仍可解锁');
-  ok(plugin.entries.length === entriesBefore, '恢复正式库后条目数量正确');
+  ok(plugin.notes.length === notesBefore, '恢复正式库后条目数量正确');
 
   // 14f) createVault 的 mustNotExist：目标已存在时给中文提示，不暴露 adapter 英文原串
   let existsError = null;
@@ -1622,7 +1481,7 @@ try {
   renameTargetFailureOnce = true;
   let renameError = null;
   try {
-    await plugin.addEntry({ name: 'RenameFail', type: 'note', content: SECRET_TWO });
+    await plugin.saveNote('note-primary', SECRET_TWO);
   } catch (error) {
     renameError = error;
   }
@@ -1633,29 +1492,29 @@ try {
   ok(!fileStore.has(VAULT_PATH + '.bak'), '回滚成功后清理 .bak');
   plugin.lock();
   ok((await unlockFresh(MASTER)) === true, 'rename 失败回滚后旧库仍可解锁');
-  ok(plugin.entries.length === entriesBefore, 'rename 失败回滚后条目内容仍正确');
+  ok(plugin.notes.length === notesBefore, 'rename 失败回滚后条目内容仍正确');
 
   // 15) 同步冲突：外部改动后拒绝覆盖，另存 conflict 副本（D-06 / S-02 / S-09）
   const hashBeforeConflict = plugin.knownBlobHash;
   const externalText = goodText() + '\n';
   restoreVault(externalText);
-  await plugin.addEntry({ name: 'Conflict', type: 'note', content: SECRET_THREE });
+  await plugin.saveNote('note-primary', SECRET_THREE);
   const conflicts = conflictFiles();
   ok(conflicts.length === 1, '检测到外部改动后生成 conflict 副本');
   ok(goodText() === externalText, '拒绝覆盖外部改动后的原文件');
-  ok(plugin.entries.length === entriesBefore, '冲突时本次改动未静默合并进内存');
+  ok(plugin.notes.length === notesBefore, '冲突时本次改动未静默合并进内存');
   ok(plugin.conflictPending === true, '冲突后进入只读冲突态');
   ok(notices.some((message) => message.indexOf('另存副本') >= 0), '冲突文案明确：已另存副本、原文件未覆盖');
   ok(String(fileStore.get(conflicts[0])).indexOf(SECRET_THREE) < 0, '负向：conflict 副本仍是密文');
   ok(plugin.knownBlobHash === hashBeforeConflict, '冲突副本写盘不污染 knownBlobHash（基线仍指向真实保险库）');
   await rejects(
-    plugin.addEntry({ name: 'AfterConflict', type: 'note', content: SECRET_ONE }),
+    plugin.saveNote('note-primary', SECRET_ONE),
     '重新加载',
     '负向：冲突未重载前禁止继续编辑'
   );
   const reloaded = await plugin.reloadFromConflict();
   ok(reloaded === true && plugin.conflictPending === false, '重新加载后解除冲突态');
-  ok(plugin.entries.length === entriesBefore, '重新加载后内存与磁盘一致');
+  ok(plugin.notes.length === notesBefore, '重新加载后内存与磁盘一致');
 
   // 15b) TOCTOU：加密/校验期间外部写入（rename 前复核）不得被静默覆盖
   const raceBase = goodText();
@@ -1663,12 +1522,12 @@ try {
   afterReadHook = (filePath) => {
     if (filePath === VAULT_PATH) fileStore.set(VAULT_PATH, raceExternal);
   };
-  const raceResult = await plugin.addEntry({ name: 'Race', type: 'note', content: SECRET_TWO });
+  const raceResult = await plugin.saveNote('note-primary', SECRET_TWO);
   afterReadHook = null;
   ok(goodText() === raceExternal, '加密窗口内的外部写入未被静默覆盖');
-  ok(raceResult === false, 'TOCTOU 冲突时保存返回失败');
+  ok(raceResult && raceResult.written === false, 'TOCTOU 冲突时保存返回失败');
   ok(plugin.conflictPending === true, 'TOCTOU 冲突同样进入只读冲突态');
-  ok(plugin.entries.length === entriesBefore, 'TOCTOU 冲突不更新内存快照');
+  ok(plugin.notes.length === notesBefore, 'TOCTOU 冲突不更新内存快照');
   ok(conflictFiles().length === 2, 'TOCTOU 冲突也另存副本');
   ok((await plugin.reloadFromConflict()) === true && plugin.conflictPending === false, 'TOCTOU 冲突可重载恢复');
 
@@ -1711,7 +1570,6 @@ try {
     ['创建', JSON.stringify(env0)],
     ['新增', JSON.stringify(env1)],
     ['编辑', JSON.stringify(env2)],
-    ['删除', env3Text],
     ['最终', goodText()],
   ]) {
     ok(
@@ -1731,71 +1589,18 @@ try {
   const savedText = JSON.stringify(plugin.__savedData);
   ok(savedText.indexOf(MASTER) < 0 && savedText.indexOf(SECRET_TWO) < 0, 'data.json 写入记录不含主密码或明文');
 
-  // 19b) v1 兼容读取与自动升级 / 未知版本明确提示（发社区前必须有）
-  const legacy = await buildLegacyV1Envelope(MASTER, [
-    {
-      id: 'legacy-1',
-      name: 'Legacy Entry',
-      type: 'note',
-      content: SECRET_ONE,
-      tags: ['legacy'],
-      note: '',
-      createdAt: '',
-      updatedAt: '',
-    },
-  ]);
-  restoreVault(JSON.stringify(legacy, null, 2));
-  plugin.lock();
-  restart();
-  ok((await plugin.unlock(MASTER)) === true, 'v1 旧信封可兼容解锁');
-  ok(plugin.entries.length === 1 && plugin.entries[0].content === SECRET_ONE, 'v1 条目内容正确');
-  const upgraded = JSON.parse(fileStore.get(VAULT_PATH));
-  ok(upgraded.formatVersion === 3, 'v1 读取成功后自动升级为 v3（DEK + KEK）');
-  ok(notices.some((message) => message.indexOf('升级') >= 0), '升级给出提示');
-  ok(String(fileStore.get(VAULT_PATH)).indexOf(SECRET_ONE) < 0, '负向：升级后的密文不含明文');
-  ok(fileStore.has(VAULT_PATH + '.bak'), 'v1 首次迁移保留 .bak 原始字节');
-  ok(
-    JSON.parse(fileStore.get(VAULT_PATH + '.bak')).formatVersion === 1,
-    '.bak 为迁移前的 v1 原始信封'
-  );
-  ok(
-    Buffer.from(upgraded.fileId, 'base64').length === 16 &&
-      !!upgraded.wrappedDek &&
-      !!upgraded.wrappedMasterKey,
-    '迁移生成的 v3 信封字段完整（fileId + 双层包裹）'
-  );
-  ok(
-    upgraded.recovery === undefined || upgraded.recovery === null,
-    '旧库迁移不伪造密保问题（无恢复块）'
-  );
-
-  const unknownVersion = JSON.parse(fileStore.get(VAULT_PATH));
-  unknownVersion.formatVersion = 4;
+  // 19b) 未知版本明确提示（只支持 v3）
+  const currentEnvelope = JSON.parse(fileStore.get(VAULT_PATH));
+  const unknownVersion = Object.assign({}, currentEnvelope, { formatVersion: 4 });
   restoreVault(JSON.stringify(unknownVersion, null, 2));
   plugin.lock();
   restart();
   ok((await plugin.unlock(MASTER)) === false, '负向：未知版本解锁被拒绝');
   ok(plugin.lastUnlockError === plugin.t('err_version_unsupported'), '未知版本提示「版本不支持」');
   ok(plugin.lastUnlockError !== plugin.t('err_unlock_failed'), '未知版本不和密码错误混同');
-  restoreVault(JSON.stringify(upgraded, null, 2));
-
-  // 19c) v1 升级失败：本次仍可解锁，失败提示只出现一次
-  restoreVault(JSON.stringify(legacy, null, 2));
+  restoreVault(JSON.stringify(currentEnvelope, null, 2));
   plugin.lock();
-  restart();
-  notices.length = 0;
-  writeBehavior = 'throw-before';
-  ok((await plugin.unlock(MASTER)) === true, 'v1 升级写盘失败不影响本次解锁');
-  ok(notices.some((message) => message.indexOf('升级失败') >= 0), '升级失败给出一次提示');
-  ok(JSON.parse(fileStore.get(VAULT_PATH)).formatVersion === 1, '升级失败后继续使用旧格式');
-  plugin.lock();
-  restart();
-  notices.length = 0;
-  ok((await plugin.unlock(MASTER)) === true, '再次解锁 v1 仍成功');
-  ok(!notices.some((message) => message.indexOf('升级失败') >= 0), '升级失败提示不重复');
-  writeBehavior = null;
-  restoreVault(JSON.stringify(upgraded, null, 2));
-  plugin.lock();
+  await plugin.detectVaultExists();
 
   // 19d) 冲突副本枚举与显式选择（S-07）：不自动挑选，选定后加载对应文件
   for (const stale of conflictFiles()) fileStore.delete(stale);
@@ -1818,7 +1623,7 @@ try {
   sourcePassword.value = MASTER;
   findButton(view.contentEl, '解锁').click();
   await waitFor(() => plugin.isUnlocked(), '加载所选冲突副本');
-  ok(plugin.entries.length === 1 && plugin.entries[0].content === SECRET_ONE, '从所选副本加载内容');
+  ok(plugin.notes.length === 1 && plugin.notes[0].body.indexOf(SECRET_TWO) >= 0, '从所选副本加载内容');
 
   // 19d-2) 副本只读：隐藏写入口、显示横幅、保留复制；写操作拒绝且两个文件字节都不变
   view.render();
@@ -1837,19 +1642,9 @@ try {
   const canonicalBeforeWrite = fileStore.get(VAULT_PATH);
   const copyBeforeWrite = fileStore.get(conflictCopy);
   await rejects(
-    plugin.addEntry({ name: 'CopyWrite', type: 'note', content: SECRET_TWO }),
+    plugin.saveNote('note-primary', SECRET_TWO),
     '只读',
-    '负向：只读副本上的新增被拒'
-  );
-  await rejects(
-    plugin.updateEntry(plugin.entries[0].id, { name: 'CopyEdit', type: 'note', content: SECRET_TWO }),
-    '只读',
-    '负向：只读副本上的编辑被拒'
-  );
-  await rejects(
-    plugin.deleteEntry(plugin.entries[0].id),
-    '只读',
-    '负向：只读副本上的删除被拒'
+    '负向：只读副本上的保存被拒'
   );
   ok(fileStore.get(VAULT_PATH) === canonicalBeforeWrite, '正式库文件字节未变');
   ok(fileStore.get(conflictCopy) === copyBeforeWrite, '副本文件字节未变');
@@ -1882,32 +1677,9 @@ try {
   // 20) 笔记 / 表格 / 链接（0.2.0）
   plugin.lock();
   restart();
-  // 20a) 旧数据（只有 entries，没有 notes / contentVersion）读取后自动补默认笔记
-  const noNotesEnvelope = await buildV2EnvelopeWithoutNotes(MASTER, [
-    {
-      id: 'legacy-note-1',
-      name: 'Legacy Note Entry',
-      type: 'note',
-      content: SECRET_THREE,
-      tags: [],
-      note: '',
-      createdAt: '',
-      updatedAt: '',
-    },
-  ]);
-  restoreVault(JSON.stringify(noNotesEnvelope, null, 2));
-  ok((await unlockFresh(MASTER)) === true, '旧结构（无 notes）信封可解锁');
-  ok(plugin.notes.length === 1, '旧结构读取后自动补一篇默认笔记');
-  ok(
-    plugin.notes[0].id === 'note-primary' && plugin.notes[0].title === '我的密钥',
-    '默认笔记 id 与标题符合约定'
-  );
-  ok(plugin.contentVersion === 1, '旧结构 contentVersion 缺省为兼容版本 1');
-
-  // 20b) 准备两个条目，供引用语法使用
-  await plugin.addEntry({ name: 'GitHub', type: 'password', content: SECRET_ONE, tags: [], note: '' });
-  await plugin.addEntry({ name: 'API Key', type: 'api-key', content: SECRET_TWO, tags: [], note: '' });
-  ok(plugin.entries.length === 3, '准备条目完成（旧条目 + 两个新条目）');
+  // 20a) 重新解锁当前 v3 库
+  ok((await unlockFresh(MASTER)) === true, '重新解锁当前库');
+  ok(plugin.notes.length === 1 && plugin.notes[0].id === 'note-primary', '当前库只有默认笔记');
 
   const NOTE_BODY_MARKER = 'NOTE-BODY-MARKER-9F3A';
   const NOTE_SOURCE = [
@@ -1939,14 +1711,13 @@ try {
   ok(plugin.notes[0].updatedAt !== '', '保存后写入 updatedAt');
 
   const notePayload = await plugin.decryptEnvelope(plugin.parseEnvelope(goodText()), plugin.sessionKey);
-  ok(notePayload.contentVersion === 2, '写盘载荷 contentVersion 升级为 2');
+  ok(!('contentVersion' in notePayload), '载荷不再写入 contentVersion');
   ok(Array.isArray(notePayload.notes) && notePayload.notes.length === 1, '密文中包含 notes 数组');
   ok(notePayload.notes[0].body === NOTE_SOURCE, '笔记体完整写入密文');
-  ok(notePayload.notes[0].body.indexOf('{{GitHub.密码}}') >= 0, '旧引用文本按字面保留在密文中');
-  ok(notePayload.entries.length === 3, '保存笔记不影响既有 entries');
+  ok(notePayload.notes[0].body.indexOf('{{GitHub.密码}}') >= 0, '花括号文本按字面保留在密文中');
   const noteCipherText = goodText();
   ok(noteCipherText.indexOf(NOTE_BODY_MARKER) < 0, '负向：密文不含笔记明文标记');
-  ok(noteCipherText.indexOf(SECRET_ONE) < 0 && noteCipherText.indexOf(SECRET_TWO) < 0, '负向：密文不含条目明文');
+  ok(noteCipherText.indexOf(SECRET_ONE) < 0 && noteCipherText.indexOf(SECRET_TWO) < 0, '负向：密文不含笔记明文');
 
   const mainSource = fs.readFileSync(MAIN, 'utf8');
   ok(!/\.innerHTML\s*=/.test(mainSource), '负向：渲染代码不使用 innerHTML');
@@ -2180,13 +1951,12 @@ try {
   ok(dupEditor.value.indexOf('已有内容-EXISTING') < 0, '替换全文移除原内容');
   ok((dupEditor.value.match(/\| 名称 \| 账号 \| 密码 \| 网址 \|/g) || []).length === 1, '替换后只有一份示例');
 
-  // 21e) 引用语法取消后：编辑器不再列条目名，旧文本按字面保存与渲染
+  // 21e) 花括号文本按字面保存与渲染
   ok(
     !findAll(view.contentEl, (el) => el.hasClass('xsv-ref-names')).length,
-    '编辑态不再显示可用条目名提示条'
+    '编辑态不显示条目名提示条'
   );
-  ok(plugin.entries.length === 3, '条目数据仍完整保留在内存/密文中');
-  dupEditor.value = '旧引用字面：{{GitHub.密码}} 与 {{Missing.账号}}';
+  dupEditor.value = '字面文本：{{GitHub.密码}} 与 {{Missing.账号}}';
   dupEditor.fire('input');
   findButton(view.contentEl, '保存笔记').click();
   await waitFor(
@@ -2203,7 +1973,7 @@ try {
     !findAll(view.contentEl, (el) => el.tagName === 'BUTTON' && el.hasClass('xsv-ref')).length,
     '负向：字面引用不生成掩码按钮'
   );
-  ok(textOf(view.contentEl).indexOf(SECRET_ONE) < 0, '负向：字面引用不解析出条目值');
+  ok(textOf(view.contentEl).indexOf(SECRET_ONE) < 0, '负向：花括号文本不解析出额外值');
 
   // 21c) 0.3.0 已移除「引用缺失 → 创建条目」与「条目保存笔记提示」
   ok(!findAll(view.contentEl, (el) => el.hasClass('xsv-ref-missing-action')).length, '引用缺失不再提供创建入口');
@@ -2386,10 +2156,10 @@ try {
   navigator.clipboard.writeText = savedClipboardWrite;
   clipboard = '';
 
-  // 25) 引用语法取消后旧数据仍完整：entries 留在密文载荷，花括号按字面显示
+  // 25) 花括号按字面显示，不生成引用按钮
   const cellRefs = findAll(view.contentEl, (el) => el.hasClass('xsv-ref'));
   ok(cellRefs.length === 0, '负向：笔记表格不再生成引用按钮');
-  ok(plugin.entries.length === 3, 'entries 仍完整保留在内存/密文载荷');
+  ok(plugin.notes.length === 1, '笔记数据仍完整保留在内存/密文中');
   ok(
     textOf(view.contentEl).indexOf('{{}}') >= 0,
     '表格中的 {{}} 按字面文本显示'
@@ -2412,7 +2182,7 @@ try {
 
   ok((await plugin.unlock(MASTER)) === true, '重新解锁');
   view.render();
-  ok(plugin.entries.length === 3, '界面下线后 entries 仍完整保存在密文载荷中');
+  ok(String(fileStore.get(VAULT_PATH)).indexOf('CELL-COPY-VALUE') < 0, '密文载荷不含表格明文');
   ok(String(textOf(view.contentEl)).indexOf('CELL-COPY-VALUE') >= 0, '重新解锁后笔记表格再次渲染');
 
   // 27) 列显示规则：默认空表全明文；只有手动标记才遮挡；增删改立即生效；清空需二次确认
@@ -2429,8 +2199,6 @@ try {
   );
 
   const dirtyRules = [
-    '密码',
-    ' token ',
     { name: '账号', mode: 'bogus' },
     { name: '密码', mode: 'plain' },
     { name: '   ', mode: 'secret' },
@@ -2442,7 +2210,7 @@ try {
   ok(normalizedRules.length === 3, '脏数据归一化：只保留 3 条合法规则');
   ok(
     normalizedRules.filter((rule) => rule.name === '密码')[0].mode === 'plain',
-    '重复列名合并为一条，后出现的模式生效'
+    '合法规则按对象形式保存'
   );
   ok(
     normalizedRules.filter((rule) => rule.name === '账号')[0].mode === 'plain',
@@ -2644,46 +2412,6 @@ try {
   ok(plugin.getColumnRules().length === 1, '设置页空列名不落盘');
   rows = rowsNow();
   ok(rows.length === 1, '空列名草稿被丢弃');
-
-  // 旧 data.json 已有自定义规则：升级后保留并继续生效；未标记的列仍按明文
-  const settingsBackup = JSON.parse(JSON.stringify(plugin.settings));
-  const originalLoadData = plugin.loadData;
-  plugin.loadData = async () => ({
-    language: 'zh',
-    vaultPath: VAULT_PATH,
-    columnRules: [
-      { name: '密码', mode: 'secret' },
-      { name: '口令', mode: 'secret' },
-      { name: 'password', mode: 'secret' },
-      { name: 'pwd', mode: 'secret' },
-      { name: 'token', mode: 'secret' },
-      { name: 'secret', mode: 'secret' },
-      { name: '密钥', mode: 'secret' },
-      { name: '私钥', mode: 'secret' },
-      { name: '名称', mode: 'plain' },
-      { name: '账号', mode: 'plain' },
-      { name: '网址', mode: 'plain' },
-      { name: '备注', mode: 'plain' },
-    ],
-  });
-  await plugin.loadSettings();
-  ok(plugin.getColumnRules().length === 0, '旧版 0.3.1 预置 12 条规则升级后视为未自定义并清空');
-  ok(plugin.getColumnMode('密码') === 'plain', '升级后名为密码的列默认明文');
-  plugin.loadData = async () => ({
-    language: 'zh',
-    vaultPath: VAULT_PATH,
-    columnRules: [
-      { name: '手机号', mode: 'secret' },
-      { name: '账号', mode: 'plain' },
-    ],
-    obsoleteField: 'legacy',
-  });
-  await plugin.loadSettings();
-  ok(plugin.getColumnMode('手机号') === 'secret', '旧 data.json 的自定义规则升级后仍生效');
-  ok(plugin.getColumnMode('密码') === 'plain', '旧 data.json 未标记的密码列仍按明文');
-  ok(plugin.getColumnRules().length === 2, '旧 data.json 的规则表归一化后保留 2 条');
-  plugin.loadData = originalLoadData;
-  plugin.settings = settingsBackup;
 
   // data.json 只存 name/mode，不含任何密码或笔记内容
   await plugin.saveSettings();
@@ -2927,7 +2655,13 @@ try {
   // 25g) 错误密码文件：明确提示、保持当前文件、不覆盖目标
   await plugin.switchVaultFile(newPath);
   const wrongPath = 'xu-secrets/工作组/别的密码.enc';
-  const wrongText = JSON.stringify(await buildV2EnvelopeWithoutNotes('OTHER-MASTER', []));
+  const wrongBase = JSON.parse(goodText());
+  const wrongText = JSON.stringify(
+    Object.assign({}, wrongBase, {
+      wrappedDek: toBase64(webcrypto.getRandomValues(new Uint8Array(40))),
+      wrappedMasterKey: toBase64(webcrypto.getRandomValues(new Uint8Array(40))),
+    })
+  );
   fileStore.set(wrongPath, wrongText);
   notices.length = 0;
   const beforeWrongPath = plugin.getVaultPath();
@@ -2970,27 +2704,6 @@ try {
   const renameDuplicate = await plugin.renameVaultFile(renameResult.path, '别的密码', '工作组');
   ok(renameDuplicate.ok === false && renameDuplicate.reason === 'exists', '移动时同名目标被拒绝');
   const movedPath = renameResult.path;
-
-  // 25j) 旧版 <vault>/xu-secrets.enc 兼容：默认加载、不迁移、不删除
-  const legacyText = fileStore.get(VAULT_PATH);
-  fileStore.set('xu-secrets.enc', legacyText);
-  plugin.settings.selectedFile = '';
-  plugin.settings.vaultPath = 'xu-secrets.enc';
-  plugin.selectedFilePath = '';
-  plugin.selectedVaultPath = '';
-  await plugin.scanVaultFiles();
-  ok(
-    plugin.vaultFiles.some((file) => file.path === 'xu-secrets.enc' && file.legacy === true),
-    '旧版 xu-secrets.enc 出现在文件列表中'
-  );
-  plugin.lock();
-  ok((await plugin.unlock(MASTER)) === true, '旧版 xu-secrets.enc 仍可用当前主密码解锁');
-  ok(plugin.getVaultPath() === 'xu-secrets.enc', '启动时优先加载旧版默认文件');
-  ok(fileStore.has('xu-secrets.enc'), '旧版文件没有被迁移或删除');
-  plugin.settings.vaultPath = VAULT_PATH;
-  plugin.settings.selectedFile = '';
-  plugin.selectedFilePath = '';
-  fileStore.delete('xu-secrets.enc');
 
   // 25k) 切换后锁定：清空所有文件密钥、主密码与列表，DOM 无明文
   await plugin.scanVaultFiles();

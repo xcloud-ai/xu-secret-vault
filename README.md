@@ -17,7 +17,6 @@ XU Secret Vault keeps passwords, API keys and private keys in **multiple indepen
 
 - 多文件加密保险库：默认目录 `<vault>/xu-secrets/`，可在设置中修改；一个 `.enc` 就是一个独立保险库文件，各自拥有独立 salt、IV、写盘哈希与写盘串行链。
 - 文件名 = 用户输入的名字（自动清洗非法字符、强制 `.enc` 后缀、拒绝重名）；可用 `组/名字` 层级，分组就是目录。
-- 兼容旧版：如果 `<vault>/xu-secrets.enc` 已存在，启动时作为默认文件加载，**不迁移、不删除**，并继续出现在文件列表里。
 - 左侧文件列表递归扫描目录下所有 `.enc`（含子目录），按分组折叠显示名称、分组与修改时间；点击切换当前文件，顶部可「新建文件」。新建后可选择已有分组或直接输入新分组，也可以不选（未分组）。
 - 同一会话内缓存每个文件已派生的密钥，切回已打开过的文件不重复 KDF；首次打开新文件会做一次 PBKDF2（约 0.25 秒）并显示 loading。文件若来自别的主密码，会提示「该文件不是用当前主密码加密」，保持当前文件不变、不清空会话、不覆盖目标文件。
 - PBKDF2-HMAC-SHA512（600,000 次）派生 AES-256-GCM 密钥，每个文件随机 16 字节盐与每次写盘随机 12 字节 IV。
@@ -30,7 +29,7 @@ XU Secret Vault keeps passwords, API keys and private keys in **multiple indepen
 - 自动锁定（默认 15 分钟无操作）；切到后台或窗口失焦**立即加遮罩并清屏**，但会话保留，倒计时结束才锁定（默认 30 秒，可选立即 / 5 / 10 / 30 / 60 / 120 秒）；倒计时内回到窗口自动解除遮罩，不要求重输主密码。后台超过 60 秒仍强制锁定。锁定时清空整页明文、编辑区、草稿、复制缓存并丢弃密钥。
 - 写盘采用「写唯一 `.tmp` → 读回解密比对 → 留 `.bak` → rename 原子替换 → 终检 → 删 `.bak`」；任一步失败都保留或回滚旧文件，启动时清理本插件遗留的 `*.tmp*`。检测到文件被外部修改时拒绝覆盖，并另存 `*.conflict-时间戳.enc` 副本，冲突后必须先「重新加载」才能继续编辑。
 - 倒计时结束、新开第二个面板等需要重新验证的场景，与解锁同等强度：重新付出完整 KDF 成本并解开会话挑战密文，不使用无盐哈希比对；连续错误复用同一套指数退避。
-- 信封格式升级为 v3（DEK + KEK + 主密钥 MK），并保留 v1 / v2 兼容读取：旧信封解密成功后提示并自动升级为 v3；未知版本明确提示「版本不支持」，不会被误读成密码错误。
+- 信封只支持 v3（DEK + KEK + 主密钥 MK）；未知版本明确提示「版本不支持」，不会被误读成密码错误。
 - 连续解锁失败按指数退避（上限 30 秒），计数只在内存，重启清零。
 - 界面支持中文（默认）与 English。
 
@@ -38,7 +37,6 @@ XU Secret Vault keeps passwords, API keys and private keys in **multiple indepen
 
 - A multi-file encrypted vault: default directory `<vault>/xu-secrets/` (configurable). Each `.enc` file is an independent vault with its own salt, IV, write hash and write chain.
 - File names come from user input (illegal characters sanitized, `.enc` forced, duplicates rejected); `group/name` creates a subfolder.
-- Legacy compatibility: if `<vault>/xu-secrets.enc` exists it is loaded as the default file **without migration or deletion**, and stays in the file list.
 - The left file list recursively scans every `.enc` (including subfolders), groups them into collapsible folders and shows name, group and modified time. Click to switch; "New file" at the top. You can pick an existing group or type a new one, or leave it ungrouped.
 - Derived keys are cached per file for the session, so switching back to an opened file skips KDF; the first open of a new file costs one PBKDF2 (~0.25 s) with a loading hint. A file encrypted with a different master password is rejected with "not encrypted with the current master password", leaving the current file untouched and never overwriting it.
 - PBKDF2-HMAC-SHA512 (600,000 iterations) derives an AES-256-GCM key per file, with a random 16-byte salt and a fresh 12-byte IV on every write.
@@ -51,7 +49,7 @@ XU Secret Vault keeps passwords, API keys and private keys in **multiple indepen
 - Auto-lock after 15 minutes idle by default; backgrounding or losing window focus **masks and clears immediately**, but keeps the session and locks only when the countdown ends (default 30 seconds; immediate / 5 / 10 / 30 / 60 / 120). Returning within the countdown unmasks without the master password. More than 60 seconds in the background still forces a lock.
 - Writes use "write a unique .tmp, decrypt-verify, keep .bak, atomic rename, final verify, delete .bak"; any failure keeps or rolls back the old file, and stale `*.tmp*` files are cleaned at startup. External modifications are never overwritten and are saved as a `*.conflict-<timestamp>.enc` copy, which requires "Reload" before editing continues.
 - Re-verification (after the countdown ends or when opening a second panel) costs a full KDF derivation and decrypts an in-session challenge ciphertext; it never compares an unsalted hash, and repeated failures reuse the same exponential backoff.
-- The envelope format is now v3 (DEK + KEK + master key), with v1 / v2 compatibility reads: legacy envelopes are decrypted, announced and upgraded to v3 automatically; unknown versions report "unsupported version" instead of a password error.
+- The envelope format is v3 only (DEK + KEK + master key); unknown versions report "unsupported version" instead of a password error.
 - Repeated unlock failures use exponential backoff capped at 30 seconds, kept in memory only.
 - UI language: Chinese (default) and English.
 
@@ -65,7 +63,6 @@ XU Secret Vault keeps passwords, API keys and private keys in **multiple indepen
 - **重命名 / 移动**：文件行尾的 ✎ 可改名字或换分组，本质是移动目录；目标同名会被拒绝。× 删除文件需要二次确认。
 - **密钥隔离**：每个文件有自己的 salt、IV、写盘哈希和写盘串行链；切换文件时不会互相污染冲突检测状态。会话内缓存每个文件的派生密钥，切回已打开过的文件不重复 KDF；首次打开新文件会做一次 PBKDF2 并显示 loading。
 - **错误密码文件**：切换到一个用别的主密码加密的文件时提示「该文件不是用当前主密码加密」，当前文件保持不变、会话不清空，目标文件不会被覆盖。
-- **旧版兼容**：`<vault>/xu-secrets.enc` 若存在，启动时作为默认文件加载，**不迁移、不删除**，并继续显示在「未分组」里。
 - **批量改密 / 批量恢复**：改主密码与恢复后重设密码都是跨全部 `.enc`（含各分组）的批量操作，逐个文件「旧密码解包 → 新 salt / 新 KEK 重包 → 原子替换 → 读回终检」，全程显示「第 N / M 个文件」，期间禁止切换文件、新建与编辑。任一文件失败则**整批回滚**到操作前字节，不会出现一半新密码、一半旧密码的库。锁定或失焦导致挂起时会安全中断，并在 `lastBatchResult` 中记录已回滚的文件。
 - **新文件与恢复通道**：解锁状态下新建的文件会沿用当前会话的密保块与恢复码块，因此同一库内任一文件都能作为恢复入口；恢复成功后会强制设置新主密码，并把全部文件重包。
 - **明文边界**：文件名与分组名在文件系统中是明文可见的，只有内容加密；不透明文件名 + 加密索引列为二期。
@@ -151,7 +148,7 @@ XU Secret Vault keeps passwords, API keys and private keys in **multiple indepen
 | 手机号 | 密文 |
 | 邮箱 | 明文 |
 
-添加一条自定义规则的完整步骤：点「添加自定义列名」→ 在新行输入 `手机号` → 在右侧下拉框选「密文」→ 输入框失焦/回车即保存，当前表格立即重渲染；若列名重复会合并为一条，空列名不会保存并给出提示。规则最多 50 行、单条列名最长 40 个字符；`data.json` 只存 `[{ name, mode }]`，绝不保存任何密码、示例值或笔记内容。升级前已有的自定义规则会保留并继续生效，不会被清空。
+添加一条自定义规则的完整步骤：点「添加自定义列名」→ 在新行输入 `手机号` → 在右侧下拉框选「密文」→ 输入框失焦/回车即保存，当前表格立即重渲染；若列名重复会合并为一条，空列名不会保存并给出提示。规则最多 50 行、单条列名最长 40 个字符；`data.json` 只存 `[{ name, mode }]`，绝不保存任何密码、示例值或笔记内容。已有自定义规则读取后继续生效。
 
 ### 整页视图怎么打开
 
@@ -161,17 +158,16 @@ XU Secret Vault keeps passwords, API keys and private keys in **multiple indepen
 4. 笔记为空时会显示引导块和「插入示例表格」按钮；点它会写入四列示例并进入编辑态，**不会自动保存**，确认后点「保存笔记」。
 5. 如果当前笔记已有内容，再点「插入示例表格」会先让你选择「追加到末尾」或「替换全文」，不会静默插入第二份。
 
-### 旧版侧栏与旧引用
+### 当前界面约定
 
-- 0.3.0 不再注册旧版侧栏视图类型；插件启动时会清理残留的旧侧栏实例，因此重载后不会出现「侧栏 + 整页」两个入口。
-- 旧版条目数据不会被删除：`entries` 仍完整保存在密文载荷里；但 0.3.1 起笔记与表格都不再解析 `{{条目名.密码}}`，旧引用会按字面字符串显示和复制（例如显示为 `{{GitHub.密码}}`）。
-- 0.2.1 的「引用缺失 → 点击创建条目」与「保存条目时提示这是笔记内容」随条目 UI 下线一并移除；0.3.1 起「可用条目名」提示条也随引用语法移除。
+- 整页视图单入口：插件只注册整页视图类型，不会出现「侧栏 + 整页」两个入口。
+- 花括号文本（如 `{{GitHub.密码}}`）按字面字符串显示与复制，不解析、不生成引用按钮。
 
 ## 安装
 
 ### 方式一：从 Obsidian 社区目录安装
 
-当前版本 0.3.3 为本地开发版（桌面端限定），尚未提交社区目录。上架后可在「设置 → 社区插件 → 浏览」中搜索 `XU Secret Vault` 安装并启用。
+当前版本 0.5.2 为本地开发版（桌面端限定），尚未提交社区目录。上架后可在「设置 → 社区插件 → 浏览」中搜索 `XU Secret Vault` 安装并启用。
 
 ### 方式二：手动安装
 
@@ -220,7 +216,6 @@ XU Secret Vault keeps passwords, API keys and private keys in **multiple indepen
 | --- | --- | --- |
 | 界面语言 | 中文 | 切换中文 / English。 |
 | 保险库目录 | `xu-secrets` | 相对 vault 根目录；目录下所有 `.enc`（含子目录）都会出现在文件列表。文件名与分组名明文可见，只有内容加密。 |
-| 旧版保险库文件路径 | `xu-secrets.enc` | 仅兼容 0.3.x；存在时作为默认文件加载，不迁移、不删除。 |
 | 自动锁定（分钟） | 15 | 无操作超过该时长后自动锁定并清除内存明文；切后台超过 60 秒也会锁定。 |
 | 失焦锁定倒计时 | 30 秒 | 失焦立即遮罩；可选立即 / 5 / 10 / 30 / 60 / 120 秒。倒计时内返回自动恢复，归零则锁定。 |
 | 列显示规则 | 空（全明文） | 只有手动设为「密文」的列才遮挡；用下拉切换明文/密文，支持增删与清空全部规则（二次确认）；改动立即生效。 |
@@ -267,9 +262,9 @@ recoveryCode{ kdf, wrappedMasterKey }         // 恢复码 → 恢复 KEK（100,
 - 同步冲突：记录上次读写的文件哈希；`rename` 前还会重取一次哈希复核（缩小 TOCTOU 窗口）。发现外部修改（或凭空出现/消失）时拒绝覆盖，把本次改动另存为 `xu-secrets.conflict-<时间戳>.enc`；内存快照标记为过期，弹窗与入口禁止继续编辑，必须点「重新加载」后才恢复。
 - 抗爆破：连续解锁失败按指数退避（0.5 秒起，上限 30 秒），成功或重启后清零，计数只在内存。倒计时结束或新开多面板时的重新验证同样付出完整 KDF 成本并受同一套退避约束，不使用无盐哈希比对。
 - 统一失败口径：文件缺失、JSON 畸形、base64 损坏、密码错误对外都只给一条「解锁失败」文案，不向界面抛原始异常；文件缺失单独显示「找不到保险库」错误态，且不会引导重新创建。仅「未知信封版本」单独提示「版本不支持」。
-- 版本兼容：当前信封为 v3（`xsv-aad-v3`）。读取 v1 / v2 信封时，解密成功后生成 DEK 并重写为 v3，原字节保留为 `.bak`；先写 tmp、读回逐字段比对，失败则保持原文件字节并继续以兼容模式打开。旧版插件无法再读取已升级文件，升级前请先备份副本。
+- 信封版本：只接受 v3（`xsv-aad-v3`）；其它版本直接提示「版本不支持」，不读取、不迁移。
 - 容量上限：保险库文件超过 8 MB 时拒绝读取与写入，避免超大文件导致解密与整体重加密卡死。
-- 笔记渲染：自带的极简 Markdown 渲染器全程用 DOM API 构建节点，不使用 `innerHTML`/`insertAdjacentHTML`；Markdown 中的 HTML 标签一律按文本转义显示。表格单元格按 `textContent` 写入，`{{...}}` 与行内 Markdown 不再解析；密文列在 DOM 中只写入 `••••••`，真实值仅在被点击复制或眼睛临时显示时进入内存。笔记源码与条目明文一起放在同一个加密载荷里，落盘只有密文。
+- 笔记渲染：自带的极简 Markdown 渲染器全程用 DOM API 构建节点，不使用 `innerHTML`/`insertAdjacentHTML`；Markdown 中的 HTML 标签一律按文本转义显示。表格单元格按 `textContent` 写入，`{{...}}` 与行内 Markdown 不再解析；密文列在 DOM 中只写入 `••••••`，真实值仅在被点击复制或眼睛临时显示时进入内存。笔记源码整体放在加密载荷里，落盘只有密文。
 
 ### 密码强度估算
 
@@ -291,7 +286,7 @@ recoveryCode{ kdf, wrappedMasterKey }         // 恢复码 → 恢复 KEK（100,
 
 ### 锁定的实际动作
 
-触发锁定（手动、自动、命令、关闭整页面板、失焦倒计时归零、后台超过 60 秒或空闲超时）时，插件会同步执行：丢弃 CryptoKey、内存中的条目集合与笔记正文、清空整页中所有已渲染的明文与笔记编辑器/草稿、把已临时显示的密文列复位为掩码、清除本插件写入剪贴板的内容（仅当剪贴板仍是该密钥时）。窗口失焦或切到后台时会先加全屏遮罩并清屏：倒计时内回到前台自动恢复且不要求重输主密码；倒计时归零或后台超过 60 秒后必须重新输入主密码。遮罩期间所有写入与复制一律拒绝。
+触发锁定（手动、自动、命令、关闭整页面板、失焦倒计时归零、后台超过 60 秒或空闲超时）时，插件会同步执行：丢弃 CryptoKey、内存中的笔记正文、清空整页中所有已渲染的明文与笔记编辑器/草稿、把已临时显示的密文列复位为掩码、清除本插件写入剪贴板的内容（仅当剪贴板仍是该密钥时）。窗口失焦或切到后台时会先加全屏遮罩并清屏：倒计时内回到前台自动恢复且不要求重输主密码；倒计时归零或后台超过 60 秒后必须重新输入主密码。遮罩期间所有写入与复制一律拒绝。
 
 ### 明文可能残留的其他位置
 
@@ -300,7 +295,7 @@ recoveryCode{ kdf, wrappedMasterKey }         // 恢复码 → 恢复 KEK（100,
 - 系统剪贴板：复制后的设定秒数内为明文；系统剪贴板历史/管理器可能长期保留。
 - 输入法：主密码或内容输入时的输入法联想、候选词与云同步历史。
 - Obsidian 与操作系统的编辑历史、撤销栈、崩溃转储、交换文件、屏幕录制或截图工具。
-- 本插件运行期间的内存：解锁到锁定之间，条目明文存在于进程内存中；锁定时主动置空，但操作系统层面的内存快照不受插件控制。
+- 本插件运行期间的内存：解锁到锁定之间，笔记明文存在于进程内存中；锁定时主动置空，但操作系统层面的内存快照不受插件控制。
 
 ### 安全边界（必须如实告知）
 
@@ -312,15 +307,20 @@ recoveryCode{ kdf, wrappedMasterKey }         // 恢复码 → 恢复 KEK（100,
 ### 已知限制
 
 - 桌面端限定（`isDesktopOnly: true`）：手机端 WebView 的 `crypto.subtle` 与剪贴板 `readText` 均未实测，因此不宣称移动端可用；后续实测通过再放开。
-- 大保险库（数千条目或超大私钥）每次保存都要整体重加密、解密比对与全文读回，保存耗时随数据量增长；超过 8 MB 直接拒绝。
+- 大保险库（超长笔记）每次保存都要整体重加密、解密比对与全文读回，保存耗时随数据量增长；超过 8 MB 直接拒绝。
 - 空闲自动锁由 15 秒一次的后台检查触发，实际精度取决于检查周期；失焦倒计时由 1 秒一次的计时器检查，并用单调钟 + 墙钟兜底休眠。任意面板交互会重置空闲计时。
 - 不做明文导出/另存为明文、不做主密码提示；未设置恢复码或密保问题时也不提供密码找回，这些是刻意的安全取舍。
 - 保险库文件被外部程序同时改写时，插件拒绝覆盖并生成 conflict 副本，不会自动合并；冲突后进入只读态，必须「重新加载」才能继续编辑，需要用户自行比对两份文件。
-- v1 / v2 兼容读取并升级为 v3 后，旧版插件将无法再读取该文件；升级前请先备份副本。
-- 备份方式就是复制 `xu-secrets/` 目录下的目标密文文件本身（旧版则是 `xu-secrets.enc`）；不需要也不应该导出明文。恢复时把对应文件放回原位即可。每个文件的 salt 独立，备份文件只能用加密它时的主密码解开；改密不会自动更新你手工复制的旧备份。
+- 备份方式就是复制 `xu-secrets/` 目录下的目标密文文件本身；不需要也不应该导出明文。恢复时把对应文件放回原位即可。每个文件的 salt 独立，备份文件只能用加密它时的主密码解开；改密不会自动更新你手工复制的旧备份。
 - 批量改密 / 恢复过程中主密码会短暂同时以新旧两种包裹形式存在；操作失败会整批回滚，但如果你在批量进行中强行杀死进程，请用对应密码逐个尝试，或从 `.bak` 与备份恢复。
 
 ## 版本记录
+
+### 0.5.2
+
+- 设置页排版对齐主界面刻度：字号 0.72 / 0.8 / 0.88 / 0.95 / 1.08，间距 4 / 6 / 8 / 12 / 16 / 24 / 32，控件高 30px、圆角 6px；分组标题与条目分层，组间用间距分隔；「标题 + 说明 + 控件」基线对齐，长说明换行不挤控件；列显示规则整行铺开，列名输入占主宽度、下拉固定 104px、删除按钮 30×30 点击区；≤620px 改为上下排列且规则行不换行错位；危险操作（改主密码、立即锁定、改密保、清空规则）用左侧细线 + 次级底区分。
+- 彻底删除历史兼容：只支持 v3 信封与 `<vault>/<分组>/<名字>.enc`，移除 v1 / v2 解析、`xsv-aad-v1` 回退、自动升级重写与升级提示；移除旧单文件 `xu-secrets.enc` 默认加载；移除 `entries` 数据模型、`{{}}` 引用残留、旧设置键与旧列规则归一化；首次进入只走「创建主密码 → 建库」。
+- 测试与文档同步：删除旧兼容与条目模型用例，e2e 断言总数 740 → 691，全部通过。
 
 ### 0.5.1
 
