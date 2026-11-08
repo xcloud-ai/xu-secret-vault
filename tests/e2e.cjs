@@ -522,7 +522,7 @@ try {
   const plugin = new XUSecretVault(app, {
     id: 'xu-secret-vault',
     name: 'XU Secret Vault',
-    version: '0.5.3',
+    version: '0.5.4',
     minAppVersion: '1.13.0',
   });
   activePlugin = plugin;
@@ -957,6 +957,38 @@ try {
   ok((await plugin.unlock(MASTER)) === true, '恢复码失败不影响原有密码解锁');
 
   // 1g) 三道密保：答案归一化 / 三题错一 / 问题文本被篡改
+  // 1g-0) 答案不再限制长度：1 字符与 500 字符都可保存并成功恢复
+  const QUESTION_TEXTS = [1, 2, 3].map((n) => plugin.t('question_preset_' + n));
+  const EXTREME_ANSWERS = ['x', 'y'.repeat(500), 'z'];
+  let emptyCreateMessage = null;
+  try {
+    await plugin.createVault(MASTER, { questions: QUESTION_TEXTS, answers: ['', 'b', 'c'] });
+  } catch (error) {
+    emptyCreateMessage = String(error && error.message);
+  }
+  ok(emptyCreateMessage === plugin.t('err_recovery_answers_required'), '创建保险库时空答案被拒，提示「必须填写 3 个密保答案」');
+  const extremeSet = await plugin.setRecoveryQuestions(MASTER, QUESTION_TEXTS, EXTREME_ANSWERS);
+  ok(extremeSet.ok === true, '1 字符与 500 字符答案可保存为密保答案');
+  let emptySetMessage = null;
+  try {
+    await plugin.setRecoveryQuestions(MASTER, QUESTION_TEXTS, ['', 'b', 'c']);
+  } catch (error) {
+    emptySetMessage = String(error && error.message);
+  }
+  ok(emptySetMessage === plugin.t('err_recovery_answers_required'), '改密保答案为空被拒，提示「必须填写 3 个密保答案」');
+  const emptyAnswerRecovery = await plugin.recoverWithQuestions(['', 'b', 'c']);
+  ok(emptyAnswerRecovery.ok === false && emptyAnswerRecovery.code === 'answers_required', '恢复时答案为空被拒，且有别于「答案错误」');
+  ok(plugin.failureCount === 0 && plugin.blockedUntil === 0, '空答案不消耗失败次数与退避');
+  plugin.lock();
+  const extremeRecovery = await plugin.recoverWithQuestions(EXTREME_ANSWERS);
+  ok(extremeRecovery.ok === true, '1 字符与 500 字符答案可成功恢复');
+  const extremeReset = await plugin.completeRecoveryPassword(RESTORED);
+  ok(extremeReset.ok === true && extremeReset.total === 3, '超短/超长答案恢复后全部文件重包');
+  ok((await unlockAll(RESTORED)) === true, '超短/超长答案恢复后的新密码可解锁全部文件');
+  await plugin.changeMasterPassword(RESTORED, MASTER, { mode: 'quick' });
+  const restoreAnswers = await plugin.setRecoveryQuestions(MASTER, QUESTION_TEXTS, RECOVERY_ANSWERS);
+  ok(restoreAnswers.ok === true, '恢复原有密保答案供归一化用例使用');
+
   plugin.lock();
   const questionsResult = await plugin.recoverWithQuestions(RECOVERY_ANSWERS);
   ok(questionsResult.ok === true, '密保答案归一化后可解出主密钥');

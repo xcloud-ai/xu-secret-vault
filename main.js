@@ -31,7 +31,6 @@ const FILE_ID_BYTES = 16;
 const DEK_BYTES = 32;
 const MASTER_KEY_BYTES = 32;
 const RECOVERY_QUESTIONS_COUNT = 3;
-const SECURITY_ANSWER_MIN = 12;
 const MAX_VAULT_BYTES = 8 * 1024 * 1024;
 const HIDDEN_LOCK_MS = 60000;
 const BACKGROUND_LOCK_CHOICES = [0, 5, 10, 30, 60, 120];
@@ -211,7 +210,6 @@ const I18N = {
     err_recovery_questions_count: '必须填写 3 个密保问题。',
     err_recovery_questions_empty: '密保问题不能为空。',
     err_recovery_answers_required: '必须填写 3 个密保答案。',
-    err_recovery_answer_short: '密保答案至少 12 个字符（归一化后）。',
     err_recovery_code_invalid: '恢复码格式无效。',
     err_recovery_failed: '恢复失败：恢复码或密保答案不正确，无法找回。',
     err_recovery_unavailable: '该保险库没有可用的恢复通道。',
@@ -240,17 +238,17 @@ const I18N = {
     security_recovery_questions_desc: '设置 3 个只有你知道答案的问题；忘记主密码时可作为弱恢复通道。',
     btn_set_recovery: '设置/修改密保问题',
     recovery_title: '设置密保问题',
-    recovery_desc: '答案至少 12 字符；会做 NFC、去首尾空白、大小写不敏感、折叠连续空白归一化。答案原文不会存盘。',
+    recovery_desc: '答案不限长度；会做 NFC、去首尾空白、大小写不敏感、折叠连续空白归一化。答案原文不会存盘。',
     recovery_question_label: '问题 {index}',
     recovery_answer_label: '答案 {index}',
-    recovery_answer_hint: '建议写成只有自己知道的长句；少于 12 字符会提示偏弱。',
+    recovery_answer_hint: '建议写成只有自己知道的长句；答案会按归一化规则比对，请牢记原样写法。',
     btn_save_recovery: '保存密保问题',
     btn_skip_recovery: '暂不设置',
     confirm_skip_recovery: '不设置密保问题，忘记主密码时数据将无法恢复。仍要继续？',
     setup_next: '下一步',
     setup_back: '上一步',
     setup_questions_title: '第二步：设置密保问题（可选）',
-    setup_questions_desc: '选择或填写 3 个问题。答案至少 12 字符；不设置则忘记主密码时无法恢复。',
+    setup_questions_desc: '选择或填写 3 个问题。答案不限长度；不设置则忘记主密码时无法恢复。',
     setup_questions_skip_hint: '你可以暂不设置，但必须二次确认；之后可在设置中补充。',
     setup_code_title: '请保存你的恢复码',
     setup_code_desc: '恢复码只显示这一次，不落盘、不写日志、不进入 data.json。请复制并存入密码管理器或离线保存。',
@@ -443,7 +441,6 @@ const I18N = {
     err_recovery_questions_count: 'Exactly 3 security questions are required.',
     err_recovery_questions_empty: 'Security questions cannot be empty.',
     err_recovery_answers_required: 'Exactly 3 security answers are required.',
-    err_recovery_answer_short: 'Each security answer must be at least 12 characters after normalization.',
     err_recovery_code_invalid: 'The recovery code format is invalid.',
     err_recovery_failed: 'Recovery failed: the recovery code or answers are incorrect. Nothing can be recovered.',
     err_recovery_unavailable: 'This vault has no usable recovery channel.',
@@ -472,17 +469,17 @@ const I18N = {
     security_recovery_questions_desc: 'Set 3 questions only you can answer; they are a weak recovery channel if you forget the master password.',
     btn_set_recovery: 'Set/modify security questions',
     recovery_title: 'Set security questions',
-    recovery_desc: 'Answers need at least 12 characters. They are normalized with NFC, trim, case-insensitive, and whitespace collapsing. Answers are never stored.',
+    recovery_desc: 'Answers are not length-limited. They are normalized with NFC, trim, case-insensitive, and whitespace collapsing. Answers are never stored.',
     recovery_question_label: 'Question {index}',
     recovery_answer_label: 'Answer {index}',
-    recovery_answer_hint: 'Use a long sentence only you know; fewer than 12 characters is flagged as weak.',
+    recovery_answer_hint: 'Use a sentence only you know; answers are compared after normalization, so keep the original wording in mind.',
     btn_save_recovery: 'Save security questions',
     btn_skip_recovery: 'Not now',
     confirm_skip_recovery: 'Without security questions, forgetting the master password means the data cannot be recovered. Continue?',
     setup_next: 'Next',
     setup_back: 'Back',
     setup_questions_title: 'Step 2: security questions (optional)',
-    setup_questions_desc: 'Choose or write 3 questions. Answers need at least 12 characters; without them, a forgotten master password cannot be recovered.',
+    setup_questions_desc: 'Choose or write 3 questions. Answers are not length-limited; without them, a forgotten master password cannot be recovered.',
     setup_questions_skip_hint: 'You may skip, but you must confirm; you can add them later in settings.',
     setup_code_title: 'Save your recovery code',
     setup_code_desc: 'The recovery code is shown only once and is never written to disk, logs, or data.json. Copy it into a password manager or offline storage.',
@@ -1890,8 +1887,8 @@ class SecretVaultView extends ItemView {
         this.render();
         return;
       }
-      if (collected.answers.some((answer) => normalizeSecurityAnswer(answer).length < SECURITY_ANSWER_MIN)) {
-        this.uiError = this.plugin.t('err_recovery_answer_short');
+      if (collected.answers.some((answer) => !normalizeSecurityAnswer(answer))) {
+        this.uiError = this.plugin.t('err_recovery_answers_required');
         this.render();
         return;
       }
@@ -2875,8 +2872,8 @@ class RecoveryQuestionsModal extends Modal {
         error.setText(t('err_recovery_questions_count'));
         return;
       }
-      if (collected.answers.some((answer) => normalizeSecurityAnswer(answer).length < SECURITY_ANSWER_MIN)) {
-        error.setText(t('err_recovery_answer_short'));
+      if (collected.answers.some((answer) => !normalizeSecurityAnswer(answer))) {
+        error.setText(t('err_recovery_answers_required'));
         return;
       }
       save.disabled = true;
@@ -2988,7 +2985,13 @@ class ForgotPasswordModal extends Modal {
         submit.disabled = false;
         if (!result.ok) {
           // 不区分第几题错，一律同一句文案
-          error.setText(result.code === 'unavailable' ? t('err_recovery_unavailable') : t('err_recovery_failed'));
+          if (result.code === 'unavailable') {
+            error.setText(t('err_recovery_unavailable'));
+          } else if (result.code === 'answers_required') {
+            error.setText(t('err_recovery_answers_required'));
+          } else {
+            error.setText(t('err_recovery_failed'));
+          }
           return;
         }
         this.step = 'password';
@@ -4636,8 +4639,8 @@ class XUSecretVault extends Plugin {
     if (!Array.isArray(answers) || answers.length !== RECOVERY_QUESTIONS_COUNT) {
       throw new Error(this.t('err_recovery_answers_required'));
     }
-    if (answers.some((answer) => normalizeSecurityAnswer(answer).length < SECURITY_ANSWER_MIN)) {
-      throw new Error(this.t('err_recovery_answer_short'));
+    if (answers.some((answer) => !normalizeSecurityAnswer(answer))) {
+      throw new Error(this.t('err_recovery_answers_required'));
     }
     let newRecovery = null;
     await this.runBatchFileJob('recovery-questions', async (path, text) => {
@@ -4736,8 +4739,13 @@ class XUSecretVault extends Plugin {
   async recoverWithQuestions(answers) {
     const source = await this.findRecoverySource('questions');
     if (!source) return { ok: false, code: 'unavailable' };
+    if (!Array.isArray(answers) || answers.length !== RECOVERY_QUESTIONS_COUNT) {
+      return { ok: false, code: 'answers_required' };
+    }
+    if (answers.some((answer) => !normalizeSecurityAnswer(answer))) {
+      return { ok: false, code: 'answers_required' };
+    }
     try {
-      if (!Array.isArray(answers) || answers.length !== RECOVERY_QUESTIONS_COUNT) throw new Error('answers');
       const cryptoObj = this.requireCrypto();
       const recovery = source.envelope.recovery;
       const saltBase64 = String(recovery.kdf.salt);
@@ -5337,8 +5345,8 @@ class XUSecretVault extends Plugin {
     if (questions.length) {
       if (questions.length !== RECOVERY_QUESTIONS_COUNT) throw new Error(this.t('err_recovery_questions_count'));
       if (questions.some((question) => !question)) throw new Error(this.t('err_recovery_questions_empty'));
-      if (answers.length !== RECOVERY_QUESTIONS_COUNT || answers.some((answer) => normalizeSecurityAnswer(answer).length < SECURITY_ANSWER_MIN)) {
-        throw new Error(this.t('err_recovery_answer_short'));
+      if (answers.length !== RECOVERY_QUESTIONS_COUNT || answers.some((answer) => !normalizeSecurityAnswer(answer))) {
+        throw new Error(this.t('err_recovery_answers_required'));
       }
     }
     const salt = randomBytes(cryptoObj, SALT_BYTES);
