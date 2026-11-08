@@ -32,7 +32,6 @@ const DEK_BYTES = 32;
 const MASTER_KEY_BYTES = 32;
 const RECOVERY_QUESTIONS_COUNT = 3;
 const SECURITY_ANSWER_MIN = 12;
-const MIN_MASTER_PASSWORD_LENGTH = 8;
 const MAX_VAULT_BYTES = 8 * 1024 * 1024;
 const HIDDEN_LOCK_MS = 60000;
 const BACKGROUND_LOCK_CHOICES = [0, 5, 10, 30, 60, 120];
@@ -207,7 +206,6 @@ const I18N = {
     notice_sensitive_columns: '本表 {count} 列按密码处理：单元格显示掩码，点击复制真实值，眼睛按钮切换显示。',
     notice_countdown_locked: '失焦倒计时结束，保险库已锁定。',
     err_session_expired: '会话已失效，请重新解锁。',
-    err_new_password_short: '新主密码至少 8 位。',
     err_old_password_wrong: '当前主密码错误。',
     err_current_password_wrong: '当前主密码错误。',
     err_recovery_questions_count: '必须填写 3 个密保问题。',
@@ -440,7 +438,6 @@ const I18N = {
     notice_sensitive_columns: '{count} column(s) in this table are treated as passwords: cells are masked, clicking copies the real value, and the eye button toggles display.',
     notice_countdown_locked: 'The blur countdown ended, so the vault was locked.',
     err_session_expired: 'The session has expired. Unlock again.',
-    err_new_password_short: 'The new master password must be at least 8 characters.',
     err_old_password_wrong: 'The current master password is wrong.',
     err_current_password_wrong: 'The current master password is wrong.',
     err_recovery_questions_count: 'Exactly 3 security questions are required.',
@@ -1769,11 +1766,6 @@ class SecretVaultView extends ItemView {
         this.render();
         return;
       }
-      if (value.length < MIN_MASTER_PASSWORD_LENGTH) {
-        this.uiError = this.plugin.t('err_new_password_short');
-        this.render();
-        return;
-      }
       if (value !== confirm.value) {
         this.uiError = this.plugin.t('err_password_mismatch');
         this.render();
@@ -2817,8 +2809,8 @@ class ChangePasswordModal extends Modal {
         error.setText(t('err_old_password_wrong'));
         return;
       }
-      if (String(next.value || '').length < MIN_MASTER_PASSWORD_LENGTH) {
-        error.setText(t('err_new_password_short'));
+      if (!next.value) {
+        error.setText(t('err_password_required'));
         return;
       }
       if (next.value !== confirm.value) {
@@ -3030,8 +3022,8 @@ class ForgotPasswordModal extends Modal {
       }
     };
     submit.addEventListener('click', () => {
-      if (password.value.length < MIN_MASTER_PASSWORD_LENGTH) {
-        error.setText(t('err_new_password_short'));
+      if (!password.value) {
+        error.setText(t('err_password_required'));
         return;
       }
       if (password.value !== confirm.value) {
@@ -4500,9 +4492,7 @@ class XUSecretVault extends Plugin {
     const oldNormalized = normalizePassword(oldPassword);
     const newNormalized = normalizePassword(newPassword);
     if (!oldNormalized) throw new Error(this.t('err_old_password_wrong'));
-    if (newNormalized.length < MIN_MASTER_PASSWORD_LENGTH) {
-      throw new Error(this.t('err_new_password_short'));
-    }
+    if (!newNormalized) throw new Error(this.t('err_password_required'));
     const paths = this.batchTargetFiles();
     if (!paths.length) throw new Error(this.t('err_batch_empty'));
     if (!(await this.verifyVaultPassword(oldNormalized))) {
@@ -4805,9 +4795,7 @@ class XUSecretVault extends Plugin {
     const pending = this.pendingRecovery;
     if (!pending || !pending.rawMasterKey) throw new Error(this.t('err_recovery_unavailable'));
     const newNormalized = normalizePassword(newPassword);
-    if (newNormalized.length < MIN_MASTER_PASSWORD_LENGTH) {
-      throw new Error(this.t('err_new_password_short'));
-    }
+    if (!newNormalized) throw new Error(this.t('err_password_required'));
     const sessions = new Map();
     const result = await this.runBatchFileJob(
       'recovery-complete',

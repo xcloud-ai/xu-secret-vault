@@ -522,7 +522,7 @@ try {
   const plugin = new XUSecretVault(app, {
     id: 'xu-secret-vault',
     name: 'XU Secret Vault',
-    version: '0.4.0',
+    version: '0.5.3',
     minAppVersion: '1.13.0',
   });
   activePlugin = plugin;
@@ -596,14 +596,23 @@ try {
   passwordInputs[0].fire('input');
   await delay(260);
   ok(textOf(strengthMeter).indexOf('≤6 位纯数字') >= 0, '≤6 位纯数字给出额外提示');
-  passwordInputs[0].value = MASTER;
-  passwordInputs[0].fire('input');
-  passwordInputs[1].value = MASTER;
 
-  const nextButton = findButton(view.contentEl, '下一步');
-  ok(!!nextButton, '创建向导第一步为「下一步」');
+  // 1b) 长度不再硬拦：1 位纯数字属危险档，二次确认后照常进入下一步
+  passwordInputs[0].value = '1';
+  passwordInputs[0].fire('input');
+  await delay(260);
+  ok(textOf(strengthMeter).indexOf('危险（秒级）') >= 0, '1 位密码判为危险档（仍给出强度提示）');
+  passwordInputs[1].value = '1';
+  const shortNext = findButton(view.contentEl, '下一步');
+  ok(!!shortNext, '创建向导第一步为「下一步」');
+  modals.length = 0;
+  shortNext.click();
+  ok(modals.length === 1 && modals[0].titleEl.textContent === plugin.t('strength_confirm_title'), '1 位密码未被位数拦截，正常弹出危险二次确认');
+  const shortContinue = findButton(modals[0].contentEl, '继续');
+  ok(!!shortContinue, '危险确认提供「继续」');
+  shortContinue.click();
+  ok(view.setupStep === 'questions', '危险档二次确认后 1 位密码可继续建库');
   let initialRecoveryCode = '';
-  nextButton.click();
   ok(
     String(textOf(view.contentEl)).indexOf('第二步：设置密保问题') >= 0,
     '下一步进入密保问题步骤（可选）'
@@ -670,6 +679,21 @@ try {
   ok(!!env0.recoveryCode && Number(env0.recoveryCode.kdf.iterations) === 100000, '信封含恢复码包裹块');
   ok(!('entries' in env0), '信封中不存在明文 entries 字段');
   ok(!('updatedAt' in env0), '信封头不再明文暴露 updatedAt');
+
+  // 1b-2) 极短主密码建库后仍可正常改密；空密码被拒且提示与长度无关
+  let emptyNewMessage = null;
+  try {
+    await plugin.changeMasterPassword('1', '');
+  } catch (error) {
+    emptyNewMessage = String(error && error.message);
+  }
+  ok(emptyNewMessage === plugin.t('err_password_required'), '改密新密码为空被拒，提示「请输入主密码」（区别于长度提示）');
+  let shortToMaster = false;
+  try {
+    await plugin.changeMasterPassword('1', MASTER, { mode: 'quick' });
+    shortToMaster = true;
+  } catch (error) {}
+  ok(shortToMaster, '1 位主密码建库后可正常改密为常规密码');
 
   /* ---------------- 0.5.0 / 0.5.1 ---------------- */
   // 1c) 批量改密覆盖全部 .enc（含分组）：快速档 / 彻底轮换 / 整批回滚 / 锁定中断
@@ -898,21 +922,29 @@ try {
   const codeResult = await plugin.recoverWithCode(initialRecoveryCode);
   ok(codeResult.ok === true, '恢复码可解出主密钥');
   ok(plugin.pendingRecovery && !!plugin.pendingRecovery.rawMasterKey, '恢复码解出的是主密钥层（不是单文件 DEK）');
-  let shortRejected = false;
+  let emptyRecoveryMessage = null;
   try {
-    await plugin.completeRecoveryPassword('short');
+    await plugin.completeRecoveryPassword('');
   } catch (error) {
-    shortRejected = true;
+    emptyRecoveryMessage = String(error && error.message);
   }
-  ok(shortRejected, '恢复成功后强制要求新主密码（长度不足被拒）');
-  const codeReset = await plugin.completeRecoveryPassword(RESTORED);
-  ok(codeReset.ok === true && codeReset.total === 3, '强制新密码后全部 3 个文件重包');
+  ok(emptyRecoveryMessage === plugin.t('err_password_required'), '恢复后新密码为空时被拒，提示「请输入主密码」（与长度无关）');
+  let emptyRecoveryRejected = false;
+  try {
+    await plugin.completeRecoveryPassword('');
+  } catch (error) {
+    emptyRecoveryRejected = true;
+  }
+  ok(emptyRecoveryRejected, '恢复后的空密码不会进入重包流程');
+  const codeReset = await plugin.completeRecoveryPassword('2');
+  ok(codeReset.ok === true && codeReset.total === 3, '1 位纯数字新密码即可完成恢复重包（长度不再拦截）');
   ok(plugin.failureCount === 0 && plugin.blockedUntil === 0, '恢复成功后清空失败计数与退避');
-  ok((await unlockAll(RESTORED)) === true, '恢复后的新密码可解开全部文件');
+  ok((await unlockAll('2')) === true, '恢复后的 1 位密码可解开全部文件');
   ok((await unlockAll(MASTER)) === false, '恢复重包后旧主密码失效');
   plugin.lock();
   restart();
-  ok((await plugin.unlock(RESTORED)) === true, '恢复后的新密码可正常解锁');
+  ok((await plugin.unlock('2')) === true, '恢复后的 1 位密码可正常解锁');
+  await plugin.changeMasterPassword('2', RESTORED, { mode: 'quick' });
   await plugin.changeMasterPassword(RESTORED, MASTER, { mode: 'quick' });
 
   // 恢复码校验位：输错一位直接拒绝
