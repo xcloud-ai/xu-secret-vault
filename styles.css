@@ -1146,3 +1146,26 @@
   font-size: var(--xsv-fs-sm);
   line-height: 1.5;
 }
+
+/* 0.5.5 文件存放位置：只读目录框 + 当前目录提示 + 重置按钮 */
+.xsv-vault-dir {
+  display: flex;
+  flex-direction: column;
+  gap: var(--xsv-sp-2);
+  min-width: 240px;
+  max-width: 360px;
+}
+
+.xsv-vault-dir-input {
+  width: 100%;
+  cursor: pointer;
+}
+
+.xsv-vault-dir-current {
+  word-break: break-all;
+}
+
+.xsv-vault-dir-actions {
+  display: flex;
+  justify-content: flex-start;
+}

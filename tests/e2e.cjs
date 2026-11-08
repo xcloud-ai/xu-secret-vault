@@ -201,12 +201,32 @@ let renameCorruptOnce = false; // 模拟 rename 后终检失败（用于测试 .
 let renameFailOnce = null; // 模拟某个目标路径的 tmp→正式文件 rename 失败（批量回滚测试）
 let removeFailure = false; // 模拟删除原文件失败（回滚分支）
 let renameTargetFailureOnce = false; // 模拟 tmp 落位 rename 失败
+let renameFailOnNth = null; // 迁移测试：第 N 次非 tmp rename 抛错
+let renameCallCount = 0;
 let afterReadHook = null; // 读取后注入外部改动（模拟 TOCTOU 窗口）
 let activePlugin = null;
 const modals = [];
 
 const app = {
   vault: {
+    getAllLoadedFiles: () => {
+      const out = [new TFolder('/')];
+      const folders = new Set();
+      for (const key of fileStore.keys()) {
+        const parts = key.split('/');
+        for (let index = 1; index < parts.length; index += 1) {
+          folders.add(parts.slice(0, index).join('/'));
+        }
+      }
+      for (const dir of createdDirs) {
+        const parts = dir.split('/').filter(Boolean);
+        for (let index = 1; index <= parts.length; index += 1) {
+          folders.add(parts.slice(0, index).join('/'));
+        }
+      }
+      for (const folder of folders) out.push(new TFolder(folder));
+      return out;
+    },
     adapter: {
       exists: async (filePath) => fileStore.has(filePath) || createdDirs.has(filePath),
       read: async (filePath) => {
@@ -231,6 +251,13 @@ const app = {
       },
       rename: async (fromPath, toPath) => {
         if (!fileStore.has(fromPath)) throw new Error('rename source missing: ' + fromPath);
+        if (!/\.tmp-/.test(fromPath)) {
+          renameCallCount += 1;
+          if (renameFailOnNth !== null && renameCallCount === renameFailOnNth) {
+            renameFailOnNth = null;
+            throw new Error('simulated migration rename failure');
+          }
+        }
         if (renameFailOnce && toPath === renameFailOnce && fromPath.indexOf('.tmp-') >= 0) {
           renameFailOnce = null;
           throw new Error('simulated batch rename failure');
@@ -400,6 +427,27 @@ class PluginSettingTab {
   update() {}
 }
 
+class TFolder {
+  constructor(folderPath) {
+    this.path = folderPath;
+    this.name = folderPath === '/' ? '' : folderPath.split('/').pop();
+  }
+}
+
+class AbstractInputSuggest {
+  constructor(suggestApp, textInputEl) {
+    this.app = suggestApp;
+    this.textInputEl = textInputEl;
+    this.limit = 100;
+  }
+  close() {
+    this.closed = true;
+  }
+  open() {
+    this.opened = true;
+  }
+}
+
 class Setting {
   constructor(containerEl) {
     this.containerEl = containerEl || makeEl('div');
@@ -482,7 +530,16 @@ class Plugin {
   }
 }
 
-const obsidianStub = { ItemView, Modal, Notice, Plugin, PluginSettingTab, Setting };
+const obsidianStub = {
+  AbstractInputSuggest,
+  ItemView,
+  Modal,
+  Notice,
+  Plugin,
+  PluginSettingTab,
+  Setting,
+  TFolder,
+};
 
 /* ---------------- 加载 main.js（主 realm，桩替换 require） ---------------- */
 
@@ -522,7 +579,7 @@ try {
   const plugin = new XUSecretVault(app, {
     id: 'xu-secret-vault',
     name: 'XU Secret Vault',
-    version: '0.5.4',
+    version: '0.5.5',
     minAppVersion: '1.13.0',
   });
   activePlugin = plugin;
@@ -2784,6 +2841,153 @@ try {
   ok(configText.indexOf(MASTER) < 0, 'data.json 不含主密码');
   ok(configText.indexOf(SECRET_ONE) < 0 && configText.indexOf(SECRET_TWO) < 0, 'data.json 不含笔记明文');
   ok(configText.indexOf('vaultDir') >= 0 && configText.indexOf('selectedFile') >= 0, 'data.json 只保留目录与界面偏好');
+
+  // 26) 0.5.5 文件存放位置：目录选择器、非法路径拒绝、切换 / 迁移 / 回滚
+  const waitForDirModal = async (label) => {
+    await waitFor(
+      () =>
+        !!modals.length &&
+        modals[modals.length - 1].isOpen &&
+        !!findButton(modals[modals.length - 1].contentEl, plugin.t('btn_migrate_dir')),
+      label
+    );
+    return modals[modals.length - 1];
+  };
+  const dirDefs = flattenDefs(plugin.settingTab.getSettingDefinitions());
+  const dirDef = dirDefs.filter((item) => item.name === plugin.t('setting_vault_directory'))[0];
+  ok(!!dirDef && typeof dirDef.render === 'function' && !dirDef.control, '文件存放位置使用目录选择器而非文本框');
+  const dirHost = makeEl('div');
+  dirDef.render({ settingEl: dirHost });
+  const dirInputs = findAll(dirHost, (el) => el.tagName === 'INPUT');
+  ok(dirInputs.length === 1, '目录设置项只有一个目录输入框');
+  ok(
+    !!dirInputs[0] && (dirInputs[0].readOnly === true || dirInputs[0].getAttribute('readonly') === 'readonly'),
+    '目录输入框只读，禁止手输路径'
+  );
+  ok(
+    textOf(dirHost).indexOf(plugin.t('setting_vault_directory_current', { path: plugin.getVaultDir() })) >= 0,
+    '设置项显示当前目录'
+  );
+  ok(!!findButton(dirHost, plugin.t('btn_use_default_dir')), '提供「使用默认位置」重置');
+  const folderChoices = plugin.listVaultFolders();
+  ok(folderChoices.some((item) => item.path === '' && item.root), '目录选择器包含 vault 根目录伪条目');
+  ok(folderChoices.some((item) => item.path === 'xu-secrets'), '目录选择器列出 vault 内目录');
+  ok(!folderChoices.some((item) => item.path.indexOf('/') === 0), '目录选择器不包含 vault 外绝对路径');
+  ok((await plugin.validateVaultDir('')).ok === true, '根目录是合法选择');
+
+  const dirBefore = plugin.getVaultDir();
+  const encBefore = Array.from(fileStore.keys()).filter(
+    (key) => key.indexOf('xu-secrets/') === 0 && /\.enc$/i.test(key)
+  );
+  const storeSizeBefore = fileStore.size;
+  notices.length = 0;
+  const outside = await plugin.requestVaultDirChange('/etc/passwd');
+  ok(outside.ok === false && outside.reason === 'outside', '绝对路径（vault 外）被明确拒绝');
+  ok(notices.some((message) => message.indexOf('只能选择 vault 内') >= 0), '拒绝 vault 外路径时给出明确提示');
+  notices.length = 0;
+  const traversal = await plugin.requestVaultDirChange('../outside');
+  ok(traversal.ok === false && traversal.reason === 'outside', '包含 .. 的路径被拒绝');
+  notices.length = 0;
+  const missingDir = await plugin.requestVaultDirChange('不存在的目录');
+  ok(missingDir.ok === false && missingDir.reason === 'missing', '不存在的目录被拒绝');
+  notices.length = 0;
+  const fileAsDir = await plugin.requestVaultDirChange('xu-secrets/我的密钥.enc');
+  ok(fileAsDir.ok === false && fileAsDir.reason === 'invalid', '文件路径不能当作目录');
+  ok(plugin.getVaultDir() === dirBefore && fileStore.size === storeSizeBefore, '非法路径不静默回退，也不改动任何文件');
+
+  createdDirs.add('新目录');
+  const cancelPromise = plugin.requestVaultDirChange('新目录');
+  const cancelModal = await waitForDirModal('切换目录确认框');
+  ok(String(textOf(cancelModal.contentEl)).indexOf('新目录') >= 0, '确认框写明新目录为空');
+  ok(
+    !!findButton(cancelModal.contentEl, plugin.t('btn_migrate_dir')) &&
+      !!findButton(cancelModal.contentEl, plugin.t('btn_switch_dir_keep')),
+    '确认框提供「迁移到新目录」与「只切换、保留在原处」两个选项'
+  );
+  findButton(cancelModal.contentEl, plugin.t('btn_cancel')).click();
+  const cancelled = await cancelPromise;
+  ok(cancelled.ok === false && cancelled.reason === 'cancelled', '取消后不切换目录');
+  ok(plugin.getVaultDir() === dirBefore && fileStore.size === storeSizeBefore, '取消后目录与文件均未改变');
+
+  const keepPromise = plugin.requestVaultDirChange('新目录');
+  const keepModal = await waitForDirModal('只切换确认框');
+  findButton(keepModal.contentEl, plugin.t('btn_switch_dir_keep')).click();
+  const kept = await keepPromise;
+  ok(kept.ok === true && kept.changed === true && plugin.getVaultDir() === '新目录', '只切换后当前目录更新');
+  ok(plugin.vaultFiles.length === 0 && plugin.vaultState === 'absent', '只切换后文件列表只扫描空的新目录');
+  ok(
+    plugin.fileSessions.size === 0 && plugin.selectedFilePath === '' && plugin.settings.selectedFile === '',
+    '切换后清空选中文件与会话密钥'
+  );
+  ok(!plugin.isUnlocked() && !plugin.conflictPending && plugin.conflictPath === '', '切换后锁定并重置冲突状态');
+  ok(encBefore.every((filePath) => fileStore.has(filePath)), '只切换时旧目录每个文件仍保留在原处');
+  ok(!Array.from(fileStore.keys()).some((key) => key.indexOf('新目录/') === 0), '只切换不会把文件搬进新目录');
+
+  const backResult = await plugin.requestVaultDirChange('xu-secrets');
+  ok(backResult.ok === true && backResult.changed === true && plugin.getVaultDir() === 'xu-secrets', '可以切回原目录');
+  ok(plugin.vaultFiles.some((file) => file.path === movedPath), '切回后文件列表重新扫描到旧目录文件');
+  plugin.settings.selectedFile = movedPath;
+  plugin.selectedFilePath = '';
+  plugin.selectedVaultPath = '';
+  ok((await unlockFresh(MASTER)) === true, '切回后仍可用原主密码解锁');
+  ok(plugin.isUnlocked() && plugin.notes.length >= 1, '切回后能读取笔记内容');
+
+  createdDirs.add('迁移目录');
+  const migratePromise = plugin.requestVaultDirChange('迁移目录');
+  const migrateModal = await waitForDirModal('迁移确认框');
+  findButton(migrateModal.contentEl, plugin.t('btn_migrate_dir')).click();
+  const migrated = await migratePromise;
+  ok(migrated.ok === true && migrated.changed === true && plugin.getVaultDir() === '迁移目录', '迁移后切到新目录');
+  ok(
+    !Array.from(fileStore.keys()).some((key) => key.indexOf('xu-secrets/') === 0 && /\.enc$/i.test(key)),
+    '旧目录下的加密文件已全部迁移'
+  );
+  ok(fileStore.has('迁移目录/工作组/子组/密码本-改名.enc'), '迁移保留分组与子目录结构');
+  ok(
+    plugin.vaultFiles.length === encBefore.length && plugin.vaultFiles.every((file) => file.path.indexOf('迁移目录/') === 0),
+    '迁移后文件列表只扫描新目录且数量一致'
+  );
+  ok(!plugin.isUnlocked() && plugin.fileSessions.size === 0 && !plugin.conflictPending, '迁移后重置会话与冲突状态');
+  plugin.settings.selectedFile = '迁移目录/工作组/子组/密码本-改名.enc';
+  ok((await unlockFresh(MASTER)) === true, '迁移后新目录文件可用原主密码解锁');
+  ok(plugin.getVaultPath().indexOf('迁移目录/') === 0, '解锁路径位于新目录');
+
+  if (plugin.vaultFiles.length < 2) await plugin.createVaultFile('回滚用文件', '');
+  createdDirs.add('回滚目录');
+  const rollbackFiles = plugin.vaultFiles.map((file) => file.path);
+  renameCallCount = 0;
+  renameFailOnNth = 2;
+  notices.length = 0;
+  const rollbackPromise = plugin.requestVaultDirChange('回滚目录');
+  const rollbackModal = await waitForDirModal('回滚确认框');
+  findButton(rollbackModal.contentEl, plugin.t('btn_migrate_dir')).click();
+  const rollbackResult = await rollbackPromise;
+  ok(rollbackResult.ok === false && rollbackResult.reason === 'failed', '迁移中途 rename 失败返回失败');
+  ok(rollbackResult.rollbackFailed === 0, '已完成的部分被逐个回滚');
+  ok(plugin.getVaultDir() === '迁移目录', '迁移失败不切换目录');
+  ok(rollbackFiles.every((filePath) => fileStore.has(filePath)), '回滚后文件全部回到原目录');
+  ok(
+    !Array.from(fileStore.keys()).some((key) => key.indexOf('回滚目录/') === 0),
+    '回滚后失败目录不残留已移动文件'
+  );
+  ok(
+    notices.some((message) => message.indexOf('迁移失败') >= 0 && message.indexOf('回滚') >= 0),
+    '迁移失败给出回滚提示'
+  );
+  ok(plugin.isUnlocked(), '迁移失败保持当前会话与当前目录');
+
+  const resetHost = makeEl('div');
+  dirDef.render({ settingEl: resetHost });
+  notices.length = 0;
+  findButton(resetHost, plugin.t('btn_use_default_dir')).click();
+  const resetModal = await waitForDirModal('使用默认位置确认框');
+  findButton(resetModal.contentEl, plugin.t('btn_switch_dir_keep')).click();
+  await waitFor(() => plugin.getVaultDir() === 'xu-secrets', '重置到默认目录');
+  ok(plugin.getVaultDir() === 'xu-secrets', '「使用默认位置」重置到默认目录');
+  ok(
+    textOf(resetHost).indexOf(plugin.t('setting_vault_directory_current', { path: 'xu-secrets' })) >= 0,
+    '重置后当前目录提示同步更新'
+  );
 
   plugin.lock();
   console.log('ASSERTIONS=' + assertions + '  FAILURES=' + failures.length);

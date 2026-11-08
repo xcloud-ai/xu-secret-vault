@@ -1,7 +1,16 @@
 /* XU Secret Vault — 本地加密密钥保险库（明文不落盘） */
 'use strict';
 
-const { ItemView, Modal, Notice, Plugin, PluginSettingTab, Setting } = require('obsidian');
+const {
+  AbstractInputSuggest,
+  ItemView,
+  Modal,
+  Notice,
+  Plugin,
+  PluginSettingTab,
+  Setting,
+  TFolder,
+} = require('obsidian');
 
 const PLUGIN_ID = 'xu-secret-vault';
 const VIEW_TYPE = 'xu-secret-vault-page';
@@ -142,8 +151,25 @@ const I18N = {
     setting_group_about: '关于',
     setting_language: '界面语言',
     setting_language_desc: '切换中文 / English。',
-    setting_vault_directory: '保险库目录',
-    setting_vault_directory_desc: '相对 vault 根目录，默认 xu-secrets。目录下所有 .enc（含子目录）都会出现在左侧文件列表；文件名与分组名在文件系统中是明文可见的，只有内容加密。',
+    setting_vault_directory: '文件存放位置',
+    setting_vault_directory_desc: '用目录选择器选择 vault 内的目录，不支持手输路径。目录下所有 .enc（含子目录）都会出现在左侧文件列表；切换目录时若旧目录还有文件，会让你选择迁移或保留在原处。目录名在磁盘上明文可见，只有内容加密。',
+    setting_vault_directory_current: '当前目录：{path}',
+    btn_use_default_dir: '使用默认位置',
+    vault_dir_root_label: '（vault 根目录）',
+    vault_dir_change_title: '切换保险库目录',
+    vault_dir_change_message: '新目录「{next}」为空，旧目录「{old}」中还有 {count} 个加密文件。迁移到新目录，还是只切换、把文件保留在原处？',
+    btn_migrate_dir: '迁移到新目录',
+    btn_switch_dir_keep: '只切换、保留在原处',
+    notice_vault_dir_changed: '保险库目录已切换到「{path}」。',
+    notice_vault_dir_same: '当前已在目录「{path}」，无需切换。',
+    notice_vault_dir_migrated: '已将 {count} 个文件迁移到「{path}」。',
+    err_vault_dir_outside: '只能选择 vault 内的相对目录；绝对路径与包含 .. 的路径都会被拒绝。',
+    err_vault_dir_invalid: '目录路径无效：不能是文件路径，也不能包含控制字符。',
+    err_vault_dir_missing: '目录不存在，请先在 vault 中创建该目录。',
+    err_vault_dir_not_folder: '目标路径不是目录，已拒绝。',
+    err_vault_dir_conflict: '新目录中已存在同名文件「{name}」，迁移已取消，未移动任何文件。',
+    notice_vault_dir_migration_failed: '迁移失败，已回滚 {count} 个已移动的文件，目录未切换。',
+    notice_vault_dir_rollback_failed: '迁移失败，且有文件未能回滚，请手动检查目录「{path}」。',
     setting_auto_lock: '自动锁定（分钟）',
     setting_auto_lock_desc: '无操作超过该时长后自动锁定（默认 15 分钟）；切到后台超过 60 秒也会立即锁定，并清除内存中的密钥与已显形的明文。',
     setting_bg_lock: '失焦锁定倒计时',
@@ -373,8 +399,25 @@ const I18N = {
     setting_group_about: 'About',
     setting_language: 'Language',
     setting_language_desc: 'Switch between Chinese and English.',
-    setting_vault_directory: 'Vault directory',
-    setting_vault_directory_desc: 'Relative to the vault root, default xu-secrets. Every .enc under it (including subfolders) appears in the file list. File and group names are visible in plaintext on disk; only contents are encrypted.',
+    setting_vault_directory: 'File storage location',
+    setting_vault_directory_desc: 'Pick a folder inside the vault with the folder picker; typing a path is disabled. Every .enc under it (including subfolders) appears in the file list. When switching, if the old folder still contains files you can migrate them or keep them in place. Folder names are visible in plaintext on disk; only contents are encrypted.',
+    setting_vault_directory_current: 'Current folder: {path}',
+    btn_use_default_dir: 'Use default location',
+    vault_dir_root_label: '(vault root)',
+    vault_dir_change_title: 'Switch vault folder',
+    vault_dir_change_message: 'The new folder "{next}" is empty, while the old folder "{old}" still contains {count} encrypted file(s). Migrate them to the new folder, or switch only and keep them in place?',
+    btn_migrate_dir: 'Migrate to new folder',
+    btn_switch_dir_keep: 'Switch only, keep in place',
+    notice_vault_dir_changed: 'Vault folder switched to "{path}".',
+    notice_vault_dir_same: 'Already using folder "{path}".',
+    notice_vault_dir_migrated: 'Migrated {count} file(s) to "{path}".',
+    err_vault_dir_outside: 'Only relative folders inside the vault are allowed; absolute paths and paths containing .. are rejected.',
+    err_vault_dir_invalid: 'Invalid folder path: it must not be a file path or contain control characters.',
+    err_vault_dir_missing: 'Folder does not exist. Create it in the vault first.',
+    err_vault_dir_not_folder: 'The target path is not a folder; rejected.',
+    err_vault_dir_conflict: 'A file with the same name already exists in the new folder ("{name}"). Migration cancelled; nothing was moved.',
+    notice_vault_dir_migration_failed: 'Migration failed; rolled back {count} moved file(s). The folder was not switched.',
+    notice_vault_dir_rollback_failed: 'Migration failed and some files could not be rolled back. Check folder "{path}" manually.',
     setting_auto_lock: 'Auto-lock (minutes)',
     setting_auto_lock_desc: 'Lock automatically after this idle period (default 15 minutes). Moving to the background for more than 60 seconds also locks immediately and clears keys and revealed plaintext from memory.',
     setting_bg_lock: 'Blur lock countdown',
@@ -1039,8 +1082,11 @@ function normalizeRelativePath(rawValue) {
 }
 
 function normalizeVaultDir(rawValue) {
-  const dir = normalizeRelativePath(rawValue);
-  return dir || DEFAULT_VAULT_DIR;
+  // 目录选择器允许显式选中 vault 根目录：空串代表根，不再回落到默认目录
+  if (typeof rawValue !== 'string') return DEFAULT_VAULT_DIR;
+  const text = rawValue.replace(/\\/g, '/').trim();
+  if (!text || text === '/') return '';
+  return normalizeRelativePath(text) || DEFAULT_VAULT_DIR;
 }
 
 function normalizeCollapsedGroups(value) {
@@ -1205,7 +1251,9 @@ class SecretVaultSettingTab extends PluginSettingTab {
           {
             name: t('setting_vault_directory'),
             desc: t('setting_vault_directory_desc'),
-            control: { type: 'text', key: 'vaultDir' },
+            render: (setting) => {
+              this.renderVaultDirectory(setting);
+            },
           },
         ],
       },
@@ -1466,6 +1514,43 @@ class SecretVaultSettingTab extends PluginSettingTab {
     refresh();
   }
 
+  // 目录选择器：只读输入框展示当前目录，FolderSuggest 负责挑选 vault 内目录
+  renderVaultDirectory(setting) {
+    const plugin = this.plugin;
+    const t = (key, vars) => plugin.t(key, vars);
+    const host = setting.settingEl || setting.controlEl || setting.containerEl;
+    if (!host || typeof host.createDiv !== 'function') return;
+    const row = host.createDiv({ cls: 'xsv-vault-dir' });
+    const input = row.createEl('input', { cls: 'xsv-input xsv-vault-dir-input', type: 'text' });
+    // 只读：路径只能通过目录建议选中，避免手输落到 vault 外
+    input.readOnly = true;
+    input.setAttribute('readonly', 'readonly');
+    const hint = row.createDiv({ cls: 'xsv-hint xsv-vault-dir-current' });
+    const actions = row.createDiv({ cls: 'xsv-vault-dir-actions' });
+    const resetButton = actions.createEl('button', {
+      cls: 'xsv-btn xsv-btn-small',
+      text: t('btn_use_default_dir'),
+    });
+    resetButton.setAttribute('type', 'button');
+    const sync = () => {
+      const path = plugin.formatVaultDir(plugin.getVaultDir());
+      input.value = path;
+      hint.setText(t('setting_vault_directory_current', { path }));
+    };
+    const choose = (dir) => {
+      void plugin.requestVaultDirChange(dir).then(() => sync());
+    };
+    const suggest = new FolderSuggest(plugin.app, input, plugin, choose);
+    // 只读输入框自身不会触发 input 事件，点击 / 聚焦时主动展开建议列表
+    const openSuggestions = () => {
+      if (typeof suggest.open === 'function') suggest.open();
+    };
+    input.addEventListener('click', openSuggestions);
+    input.addEventListener('focus', openSuggestions);
+    resetButton.addEventListener('click', () => choose(DEFAULT_VAULT_DIR));
+    sync();
+  }
+
   async setControlValue(key, value) {
     if (typeof super.setControlValue === 'function') await super.setControlValue(key, value);
     else {
@@ -1473,12 +1558,6 @@ class SecretVaultSettingTab extends PluginSettingTab {
       await this.plugin.saveSettings();
     }
     if (key === 'autoLockMinutes') this.plugin.resetIdleTimer();
-    if (key === 'vaultDir') {
-      this.plugin.settings.vaultDir = normalizeVaultDir(this.plugin.settings.vaultDir);
-      await this.plugin.scanVaultFiles();
-      this.plugin.vaultState = this.plugin.vaultFiles.length ? 'present' : 'absent';
-      this.plugin.refreshViews();
-    }
   }
 }
 
@@ -2686,6 +2765,85 @@ class ConfirmModal extends Modal {
   }
 }
 
+// 切换目录的确认框：迁移 / 只切换 / 取消 三选一；ESC 或点击外部一律按取消处理
+class VaultDirChangeModal extends Modal {
+  constructor(app, options) {
+    super(app);
+    this.options = options || {};
+    this.action = null;
+    this.resolver = null;
+  }
+
+  openAndWait() {
+    return new Promise((resolve) => {
+      this.resolver = resolve;
+      this.open();
+    });
+  }
+
+  settle(action) {
+    if (this.action) return;
+    this.action = action;
+    const resolve = this.resolver;
+    this.resolver = null;
+    if (typeof resolve === 'function') resolve(action);
+    this.close();
+  }
+
+  onOpen() {
+    this.titleEl.setText(this.options.title || '');
+    this.contentEl.createEl('p', { text: this.options.message || '' });
+    const actions = this.contentEl.createDiv({ cls: 'xsv-modal-actions' });
+    const cancel = actions.createEl('button', { cls: 'xsv-btn', text: this.options.cancelLabel });
+    cancel.addEventListener('click', () => this.settle('cancel'));
+    const keep = actions.createEl('button', { cls: 'xsv-btn', text: this.options.keepLabel });
+    keep.addEventListener('click', () => this.settle('keep'));
+    const migrate = actions.createEl('button', { cls: 'xsv-btn xsv-btn-danger', text: this.options.migrateLabel });
+    migrate.addEventListener('click', () => this.settle('migrate'));
+  }
+
+  onClose() {
+    this.contentEl.empty();
+    // 不允许静默关闭：未选择时按取消结算，目录保持不变
+    if (!this.action) {
+      this.action = 'cancel';
+      const resolve = this.resolver;
+      this.resolver = null;
+      if (typeof resolve === 'function') resolve('cancel');
+    }
+  }
+}
+
+// 目录建议器：只列 vault 内目录；limit=0 防止长列表被截断
+class FolderSuggest extends AbstractInputSuggest {
+  constructor(app, textInputEl, plugin, onChoose) {
+    super(app, textInputEl);
+    // 对齐真实基类字段名：输入框保存在 textInputEl
+    this.textInputEl = textInputEl;
+    this.plugin = plugin;
+    this.onChoose = onChoose;
+    this.limit = 0;
+  }
+
+  getSuggestions(query) {
+    const term = String(query == null ? '' : query).trim().toLowerCase();
+    return this.plugin
+      .listVaultFolders()
+      .filter((item) => item.root || !term || item.path.toLowerCase().indexOf(term) >= 0);
+  }
+
+  renderSuggestion(item, el) {
+    el.setText(item.root ? this.plugin.t('vault_dir_root_label') : item.path);
+  }
+
+  selectSuggestion(item) {
+    const path = item.root ? '' : item.path;
+    this.textInputEl.value = path || this.plugin.t('vault_dir_root_label');
+    if (typeof this.onChoose === 'function') this.onChoose(path);
+    this.close();
+  }
+}
+
 function buildQuestionControls(container, plugin, questions, answers) {
   const controls = [];
   const list = container.createDiv({ cls: 'xsv-question-list' });
@@ -3449,6 +3607,223 @@ class XUSecretVault extends Plugin {
 
   defaultVaultFilePath() {
     return this.normalizeVaultPath(this.getVaultDir() + '/' + DEFAULT_FILE_NAME + '.enc');
+  }
+
+  formatVaultDir(dir) {
+    return dir ? dir : this.t('vault_dir_root_label');
+  }
+
+  // 目录选择器数据源：只返回 vault 内目录；根目录用 path === '/' 识别（不依赖 TFolder.isRoot）
+  listVaultFolders() {
+    const folders = [];
+    let all = [];
+    try {
+      all = typeof this.app.vault.getAllLoadedFiles === 'function'
+        ? this.app.vault.getAllLoadedFiles()
+        : [];
+    } catch (error) {
+      all = [];
+    }
+    for (const item of all) {
+      if (!(item instanceof TFolder)) continue;
+      const root = item.path === '/';
+      folders.push({ path: root ? '' : normalizeRelativePath(item.path), root });
+    }
+    folders.sort((left, right) => {
+      if (left.root) return -1;
+      if (right.root) return 1;
+      return left.path.localeCompare(right.path, 'zh');
+    });
+    return folders;
+  }
+
+  // 只接受 vault 内的相对目录：绝对路径、盘符、.. 与文件路径一律拒绝
+  async validateVaultDir(rawDir) {
+    const reject = (reason, key) => ({ ok: false, reason, message: this.t(key) });
+    const rawText = String(rawDir == null ? '' : rawDir).trim();
+    if (
+      rawText.indexOf('/') === 0 ||
+      rawText.indexOf('\\') === 0 ||
+      /^[A-Za-z]:[\\/]/.test(rawText)
+    ) {
+      return reject('outside', 'err_vault_dir_outside');
+    }
+    const parts = rawText.replace(/\\/g, '/').split('/');
+    if (parts.some((part) => part === '..')) return reject('outside', 'err_vault_dir_outside');
+    const dir = parts.filter((part) => part && part !== '.').join('/');
+    if (/[\u0000-\u001f\u007f]/.test(dir) || /\.enc$/i.test(dir)) {
+      return reject('invalid', 'err_vault_dir_invalid');
+    }
+    // 根目录始终存在
+    if (!dir) return { ok: true, dir: '' };
+
+    const adapter = this.app.vault.adapter;
+    let exists = false;
+    try {
+      exists = await adapter.exists(dir);
+    } catch (error) {
+      exists = false;
+    }
+    if (!exists) return reject('missing', 'err_vault_dir_missing');
+
+    let stat = null;
+    try {
+      if (typeof adapter.stat === 'function') stat = await adapter.stat(dir);
+    } catch (error) {
+      stat = null;
+    }
+    if (stat && stat.type === 'file') return reject('not_folder', 'err_vault_dir_not_folder');
+    if (!stat && typeof adapter.list === 'function') {
+      try {
+        await adapter.list(dir);
+      } catch (error) {
+        return reject('not_folder', 'err_vault_dir_not_folder');
+      }
+    }
+    return { ok: true, dir };
+  }
+
+  // 递归枚举目录下所有 .enc（含冲突副本，排除临时文件）
+  async listVaultEncFiles(dir) {
+    const adapter = this.app.vault.adapter;
+    const out = [];
+    const seen = new Set();
+    const walk = async (relativeDir) => {
+      let listed = null;
+      try {
+        listed = await adapter.list(relativeDir);
+      } catch (error) {
+        return;
+      }
+      if (!listed) return;
+      for (const filePath of Array.isArray(listed.files) ? listed.files : []) {
+        const full = normalizeRelativePath(filePath);
+        const base = full.slice(full.lastIndexOf('/') + 1);
+        if (!/\.enc$/i.test(base)) continue;
+        if (/\.tmp-[0-9]{8}-[0-9]{6}-[A-Za-z0-9]{1,8}$/.test(base)) continue;
+        if (seen.has(full)) continue;
+        seen.add(full);
+        out.push(full);
+      }
+      for (const folder of Array.isArray(listed.folders) ? listed.folders : []) {
+        await walk(normalizeRelativePath(folder));
+      }
+    };
+    await walk(dir);
+    return out;
+  }
+
+  // 切换目录：新目录为空而旧目录有文件时必须先让用户选择迁移或保留
+  async requestVaultDirChange(rawDir) {
+    const validation = await this.validateVaultDir(rawDir);
+    if (!validation.ok) {
+      new Notice(validation.message, 5000);
+      return { ok: false, reason: validation.reason };
+    }
+    const nextDir = validation.dir;
+    const currentDir = this.getVaultDir();
+    if (nextDir === currentDir) {
+      new Notice(this.t('notice_vault_dir_same', { path: this.formatVaultDir(nextDir) }), 3000);
+      return { ok: true, changed: false, dir: nextDir };
+    }
+    const oldFiles = await this.listVaultEncFiles(currentDir);
+    const newFiles = await this.listVaultEncFiles(nextDir);
+    if (oldFiles.length && !newFiles.length) {
+      const action = await new VaultDirChangeModal(this.app, {
+        title: this.t('vault_dir_change_title'),
+        message: this.t('vault_dir_change_message', {
+          next: this.formatVaultDir(nextDir),
+          old: this.formatVaultDir(currentDir),
+          count: oldFiles.length,
+        }),
+        migrateLabel: this.t('btn_migrate_dir'),
+        keepLabel: this.t('btn_switch_dir_keep'),
+        cancelLabel: this.t('btn_cancel'),
+      }).openAndWait();
+      if (action === 'cancel') return { ok: false, reason: 'cancelled' };
+      return this.applyVaultDirChange(nextDir, action === 'migrate');
+    }
+    return this.applyVaultDirChange(nextDir, false);
+  }
+
+  // 迁移走现有串行写盘链：逐个 rename，任一失败即回滚已完成的部分
+  async migrateVaultDir(fromDir, toDir) {
+    const files = await this.listVaultEncFiles(fromDir);
+    if (!files.length) return { ok: true, moved: 0 };
+    const mapping = files.map((full) => {
+      const relative = fromDir ? full.slice(fromDir.length + 1) : full;
+      return { from: full, to: toDir ? toDir + '/' + relative : relative };
+    });
+    const result = await this.enqueueWrite(async () => {
+      const adapter = this.app.vault.adapter;
+      const done = [];
+      const rollback = async () => {
+        let failed = 0;
+        for (let index = done.length - 1; index >= 0; index -= 1) {
+          try {
+            await adapter.rename(done[index].to, done[index].from);
+          } catch (error) {
+            failed += 1;
+          }
+        }
+        done.length = 0;
+        return failed;
+      };
+      try {
+        for (const item of mapping) {
+          if (await adapter.exists(item.to)) {
+            const rollbackFailed = await rollback();
+            return { ok: false, reason: 'exists', name: item.to, moved: 0, rollbackFailed };
+          }
+        }
+        for (const item of mapping) {
+          await this.ensureParentDir(item.to);
+          await adapter.rename(item.from, item.to);
+          done.push(item);
+        }
+        return { ok: true, moved: done.length };
+      } catch (error) {
+        const rollbackFailed = await rollback();
+        return { ok: false, reason: 'failed', moved: 0, rollbackFailed };
+      }
+    });
+    return result || { ok: false, reason: 'failed', moved: 0, rollbackFailed: 0 };
+  }
+
+  // 应用目录切换：迁移（可选）后锁定并只扫描新目录，清空选中文件与冲突状态
+  async applyVaultDirChange(nextDir, migrate) {
+    const currentDir = this.getVaultDir();
+    if (nextDir === currentDir) return { ok: true, changed: false, dir: nextDir };
+    if (migrate) {
+      const result = await this.migrateVaultDir(currentDir, nextDir);
+      if (!result.ok) {
+        if (result.reason === 'exists') {
+          new Notice(this.t('err_vault_dir_conflict', { name: result.name }), 6000);
+        } else if (result.rollbackFailed) {
+          new Notice(this.t('notice_vault_dir_rollback_failed', { path: this.formatVaultDir(currentDir) }), 8000);
+        } else {
+          new Notice(this.t('notice_vault_dir_migration_failed', { count: result.moved || 0 }), 6000);
+        }
+        return result;
+      }
+      new Notice(this.t('notice_vault_dir_migrated', { count: result.moved, path: this.formatVaultDir(nextDir) }), 4000);
+    }
+    // 切换即重置到安全态：清空选中文件、会话密钥与冲突标记，强制重新解锁
+    this.settings.vaultDir = nextDir;
+    this.settings.selectedFile = '';
+    this.selectedFilePath = '';
+    this.selectedVaultPath = '';
+    this.lock();
+    await this.scanVaultFiles();
+    this.vaultState = this.vaultFiles.length ? 'present' : 'absent';
+    this.refreshViews();
+    try {
+      await this.saveSettings();
+    } catch (error) {
+      /* ignore */
+    }
+    new Notice(this.t('notice_vault_dir_changed', { path: this.formatVaultDir(nextDir) }), 4000);
+    return { ok: true, changed: true, dir: nextDir };
   }
 
   // 当前路径优先级：已解锁的当前文件 > 解锁前显式选的冲突副本 > 上次选中的文件 > 默认文件
@@ -5312,14 +5687,6 @@ class XUSecretVault extends Plugin {
       }
     }
     return result || { ok: false, reason: 'failed' };
-  }
-
-  async setVaultDir(rawDir) {
-    this.settings.vaultDir = normalizeVaultDir(rawDir);
-    await this.scanVaultFiles();
-    this.vaultState = this.vaultFiles.length ? 'present' : 'absent';
-    this.refreshViews();
-    await this.saveSettings();
   }
 
   async toggleGroupCollapsed(group) {
