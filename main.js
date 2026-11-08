@@ -54,6 +54,8 @@ const MASK_PLACEHOLDER = '••••••';
 const BACKOFF_BASE_MS = 500;
 const BACKOFF_MAX_MS = 30000;
 const DEFAULT_NOTE_ID = 'note-primary';
+// 0.5.6：恢复码由主密钥确定性派生，才能在验证主密码后重新查看；不落盘、不写日志
+const RECOVERY_CODE_DERIVATION = 'hmac-sha256-master-v1';
 
 const DEFAULT_SETTINGS = {
   language: 'zh',
@@ -66,6 +68,8 @@ const DEFAULT_SETTINGS = {
   backgroundLockSeconds: DEFAULT_BACKGROUND_LOCK_SECONDS,
   columnRules: DEFAULT_COLUMN_RULES,
   initializedPath: '',
+  // 0.5.6：与 Obsidian「限制行宽」一致，默认开启
+  limitLineWidth: true,
 };
 
 const I18N = {
@@ -153,6 +157,8 @@ const I18N = {
     setting_language_desc: '切换中文 / English。',
     setting_vault_directory: '文件存放位置',
     setting_vault_directory_desc: '用目录选择器选择 vault 内的目录，不支持手输路径。目录下所有 .enc（含子目录）都会出现在左侧文件列表；切换目录时若旧目录还有文件，会让你选择迁移或保留在原处。目录名在磁盘上明文可见，只有内容加密。',
+    setting_line_width: '限制行宽',
+    setting_line_width_desc: '与 Obsidian 编辑器的「限制行宽」一致：开启时笔记渲染区与编辑区按 --file-line-width 最大宽度居中；关闭后撑满当前编辑区。只影响笔记内容，不影响左侧文件列表、设置页与锁屏遮罩。',
     setting_vault_directory_current: '当前目录：{path}',
     btn_use_default_dir: '使用默认位置',
     vault_dir_root_label: '（vault 根目录）',
@@ -277,10 +283,20 @@ const I18N = {
     setup_questions_desc: '选择或填写 3 个问题。答案不限长度；不设置则忘记主密码时无法恢复。',
     setup_questions_skip_hint: '你可以暂不设置，但必须二次确认；之后可在设置中补充。',
     setup_code_title: '请保存你的恢复码',
-    setup_code_desc: '恢复码只显示这一次，不落盘、不写日志、不进入 data.json。请复制并存入密码管理器或离线保存。',
+    setup_code_desc: '恢复码会一直保留在本页，不落盘、不写日志、不进入 data.json。请复制并存入密码管理器或离线保存；之后可在设置中验证主密码再次查看。',
     btn_copy_recovery_code: '复制恢复码',
-    btn_saved_recovery_code: '我已保存',
-    recovery_code_warning: '未点「我已保存」前不能跳过；关闭此窗口后恢复码将不再显示。',
+    btn_saved_recovery_code: '我已妥善保存',
+    btn_close_recovery_code: '关闭',
+    notice_recovery_code_copied: '恢复码已复制到剪贴板。',
+    setting_view_recovery_code: '再次查看恢复码',
+    setting_view_recovery_code_desc: '需要先验证当前主密码。恢复码只保留在内存中，不会写入磁盘或日志。',
+    btn_view_recovery_code: '验证并查看',
+    recovery_code_verify_title: '验证主密码',
+    recovery_code_verify_desc: '输入当前主密码以再次查看恢复码。',
+    err_recovery_code_unavailable: '当前保险库的恢复码无法重新计算（可能由旧版本创建），请用密保答案恢复后重新设置密保。',
+    recovery_code_warning: '恢复码不会自动消失，也不会自动跳转；必须先点「我已妥善保存」才能继续。',
+    review_code_desc: '以下是你当前的恢复码。窗口不会自动关闭，可复制后手动关闭；离开此窗口后不会残留任何明文。',
+    review_code_warning: '恢复码只存在于内存中，不落盘、不写日志。请复制后妥善保存。',
     btn_forgot_password: '忘记主密码？',
     forgot_title: '忘记主密码',
     forgot_risk: '只能用恢复码或三道密保问题找回；三道题全对才能恢复，答错不可找回。',
@@ -401,6 +417,8 @@ const I18N = {
     setting_language_desc: 'Switch between Chinese and English.',
     setting_vault_directory: 'File storage location',
     setting_vault_directory_desc: 'Pick a folder inside the vault with the folder picker; typing a path is disabled. Every .enc under it (including subfolders) appears in the file list. When switching, if the old folder still contains files you can migrate them or keep them in place. Folder names are visible in plaintext on disk; only contents are encrypted.',
+    setting_line_width: 'Limit line width',
+    setting_line_width_desc: 'Same as the Obsidian editor "Readable line length" toggle: when on, note rendering and editing are centered at the --file-line-width max width; when off, they fill the available editor area. Only note content is affected, not the file list, settings page, or lock overlay.',
     setting_vault_directory_current: 'Current folder: {path}',
     btn_use_default_dir: 'Use default location',
     vault_dir_root_label: '(vault root)',
@@ -525,10 +543,20 @@ const I18N = {
     setup_questions_desc: 'Choose or write 3 questions. Answers are not length-limited; without them, a forgotten master password cannot be recovered.',
     setup_questions_skip_hint: 'You may skip, but you must confirm; you can add them later in settings.',
     setup_code_title: 'Save your recovery code',
-    setup_code_desc: 'The recovery code is shown only once and is never written to disk, logs, or data.json. Copy it into a password manager or offline storage.',
+    setup_code_desc: 'The recovery code stays on this page and is never written to disk, logs, or data.json. Copy it into a password manager or offline storage; you can view it again in settings after verifying the master password.',
     btn_copy_recovery_code: 'Copy recovery code',
-    btn_saved_recovery_code: 'I have saved it',
-    recovery_code_warning: 'You cannot skip before confirming. Once this window closes, the code is no longer shown.',
+    btn_saved_recovery_code: 'I have saved it safely',
+    btn_close_recovery_code: 'Close',
+    notice_recovery_code_copied: 'Recovery code copied to clipboard.',
+    setting_view_recovery_code: 'View recovery code again',
+    setting_view_recovery_code_desc: 'Requires verifying the current master password first. The recovery code stays in memory only; it is never written to disk or logs.',
+    btn_view_recovery_code: 'Verify and view',
+    recovery_code_verify_title: 'Verify master password',
+    recovery_code_verify_desc: 'Enter the current master password to view the recovery code again.',
+    err_recovery_code_unavailable: 'This vault cannot recompute its recovery code (it may have been created by an older version). Recover with security answers and set them again.',
+    recovery_code_warning: 'The recovery code never auto-hides or auto-advances. You must click "I have saved it safely" to continue.',
+    review_code_desc: 'Your current recovery code. This window never closes automatically; copy it and close manually. No plaintext remains after it closes.',
+    review_code_warning: 'The recovery code lives in memory only; it is never written to disk or logs. Copy and store it safely.',
     btn_forgot_password: 'Forgot master password?',
     forgot_title: 'Forgot master password',
     forgot_risk: 'Only the recovery code or all 3 security questions can restore access. All 3 answers must be correct; wrong answers cannot be recovered.',
@@ -1255,6 +1283,20 @@ class SecretVaultSettingTab extends PluginSettingTab {
               this.renderVaultDirectory(setting);
             },
           },
+          {
+            name: t('setting_line_width'),
+            desc: t('setting_line_width_desc'),
+            render: (setting) => {
+              setting.addToggle((toggle) => {
+                toggle.setValue(!!plugin.settings.limitLineWidth).onChange(async (value) => {
+                  plugin.settings.limitLineWidth = !!value;
+                  await plugin.saveSettings();
+                  // 即时生效，不重新渲染、不要求重新解锁
+                  plugin.applyLineWidth();
+                });
+              });
+            },
+          },
         ],
       },
       {
@@ -1328,6 +1370,17 @@ class SecretVaultSettingTab extends PluginSettingTab {
                     return;
                   }
                   new RecoveryQuestionsModal(plugin.app, plugin).open();
+                });
+              });
+            },
+          },
+          {
+            name: t('setting_view_recovery_code'),
+            desc: t('setting_view_recovery_code_desc'),
+            render: (setting) => {
+              setting.addButton((button) => {
+                button.setButtonText(t('btn_view_recovery_code')).onClick(() => {
+                  plugin.requestRecoveryCodeView();
                 });
               });
             },
@@ -1695,6 +1748,14 @@ class SecretVaultView extends ItemView {
     return input;
   }
 
+  applyLineWidth() {
+    if (!this.contentEl) return;
+    const root = this.contentEl.querySelector('.xsv-page');
+    if (!root) return;
+    if (this.plugin.settings.limitLineWidth) root.classList.add('xsv-line-width');
+    else root.classList.remove('xsv-line-width');
+  }
+
   renderError(parent) {
     if (!this.uiError) return;
     parent.createDiv({ cls: 'xsv-error', text: this.uiError });
@@ -1709,14 +1770,21 @@ class SecretVaultView extends ItemView {
     }
 
     const root = el.createDiv({ cls: 'xsv-view xsv-page' });
+    // 行宽开关只作用于 .xsv-notes，文件列表 / 设置页 / 遮罩不受影响
+    if (this.plugin.settings.limitLineWidth) root.classList.add('xsv-line-width');
     if (!this.plugin.cryptoApi) {
       root.createDiv({ cls: 'xsv-title', text: this.plugin.t('view_title') });
       root.createDiv({ cls: 'xsv-error', text: this.plugin.t('err_crypto_unavailable') });
       return;
     }
 
-    // 创建后的恢复码一次性展示步骤优先于解锁态（未点「我已保存」不得进入主界面）
-    if (this.setupStep === 'recoveryCode') {
+    // 创建后的恢复码常驻展示：只要插件内存里还有待确认的恢复码且未锁定，就必须停在这一步
+    // 遮罩/失焦期间绝不渲染恢复码，先走遮罩分支；回前台后才恢复显示
+    if (
+      !this.masked &&
+      (this.setupStep === 'recoveryCode' || (this.plugin.pendingRecoveryCode && this.plugin.isUnlocked()))
+    ) {
+      if (this.plugin.pendingRecoveryCode) this.setupRecoveryCode = this.plugin.pendingRecoveryCode;
       this.renderSetup(root);
       return;
     }
@@ -2000,22 +2068,19 @@ class SecretVaultView extends ItemView {
     card.createDiv({ cls: 'xsv-desc', text: this.plugin.t('setup_code_desc') });
     const codeEl = card.createDiv({ cls: 'xsv-recovery-code', text: this.setupRecoveryCode });
     card.createDiv({ cls: 'xsv-hint', text: this.plugin.t('recovery_code_warning') });
+    const copyStatus = card.createDiv({ cls: 'xsv-hint xsv-copy-status' });
     const actions = card.createDiv({ cls: 'xsv-actions xsv-actions-start' });
     const copy = actions.createEl('button', { cls: 'xsv-btn', text: this.plugin.t('btn_copy_recovery_code') });
     const saved = actions.createEl('button', { cls: 'xsv-btn xsv-btn-primary', text: this.plugin.t('btn_saved_recovery_code') });
     copy.addEventListener('click', async () => {
       const code = this.setupRecoveryCode;
-      try {
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          await navigator.clipboard.writeText(code);
-          new Notice(this.plugin.t('notice_cell_copied'), 3000);
-        }
-      } catch (error) {
-        console.error('[' + PLUGIN_ID + '] copy recovery code failed:', error);
+      if (await this.plugin.copySecret(code)) {
+        copyStatus.setText(this.plugin.t('notice_recovery_code_copied'));
       }
     });
     saved.addEventListener('click', () => {
-      // 一次性展示结束：立即从视图状态中清除，之后无法再从插件取回
+      // 用户确认已保存：清掉待确认状态并进入解锁界面；内存中的恢复码仅用于设置页再次查看
+      this.plugin.dismissPendingRecoveryCode();
       this.setupRecoveryCode = '';
       this.setupPassword = '';
       this.setupQuestions = ['', '', ''];
@@ -2844,6 +2909,106 @@ class FolderSuggest extends AbstractInputSuggest {
   }
 }
 
+// 0.5.6 恢复码再查看弹窗：不自动关闭、不设超时；关闭时清 DOM，锁屏/失焦由插件 forceClose
+class RecoveryCodeModal extends Modal {
+  constructor(app, options) {
+    super(app);
+    this.options = options || {};
+    this.forced = false;
+  }
+
+  onOpen() {
+    const plugin = this.options.plugin;
+    if (plugin) trackModalActivity(this, plugin);
+    const t = (key, params) => (plugin && typeof plugin.t === 'function' ? plugin.t(key, params) : key);
+    this.titleEl.setText(this.options.title || '');
+    if (this.options.desc) this.contentEl.createEl('p', { cls: 'xsv-desc', text: this.options.desc });
+    this.codeEl = this.contentEl.createDiv({ cls: 'xsv-recovery-code', text: this.options.code || '' });
+    if (this.options.warning) this.contentEl.createDiv({ cls: 'xsv-hint', text: this.options.warning });
+    this.copyStatusEl = this.contentEl.createDiv({ cls: 'xsv-hint xsv-copy-status' });
+    const actions = this.contentEl.createDiv({ cls: 'xsv-modal-actions' });
+    const copy = actions.createEl('button', { cls: 'xsv-btn', text: this.options.copyLabel || '' });
+    const close = actions.createEl('button', { cls: 'xsv-btn xsv-btn-primary', text: this.options.closeLabel || '' });
+    copy.addEventListener('click', async () => {
+      const copied = plugin && typeof plugin.copySecret === 'function'
+        ? await plugin.copySecret(this.options.code)
+        : false;
+      if (copied) this.copyStatusEl.setText(t('notice_recovery_code_copied'));
+      else if (plugin && !plugin.isUnlocked()) this.copyStatusEl.setText(t('notice_unlock_first'));
+    });
+    close.addEventListener('click', () => this.close());
+  }
+
+  // 锁定/失焦时立即关闭：不等待动画，也不留下明文节点
+  forceClose() {
+    this.forced = true;
+    this.close();
+  }
+
+  onClose() {
+    // 关闭即清 DOM：恢复码不留任何节点
+    this.contentEl.empty();
+    if (typeof this.options.onClose === 'function') this.options.onClose();
+  }
+}
+
+// 再查看前验证当前主密码：错误留在弹窗内，成功才打开恢复码
+class VerifyMasterPasswordModal extends Modal {
+  constructor(app, plugin) {
+    super(app);
+    this.plugin = plugin;
+  }
+
+  onOpen() {
+    trackModalActivity(this, this.plugin);
+    const t = (key, params) => this.plugin.t(key, params);
+    this.titleEl.setText(t('recovery_code_verify_title'));
+    this.contentEl.createEl('p', { cls: 'xsv-desc', text: t('recovery_code_verify_desc') });
+    const input = this.contentEl.createEl('input', { cls: 'xsv-input', type: 'password' });
+    input.autocomplete = 'current-password';
+    const errorEl = this.contentEl.createDiv({ cls: 'xsv-error' });
+    const actions = this.contentEl.createDiv({ cls: 'xsv-modal-actions' });
+    const cancel = actions.createEl('button', { cls: 'xsv-btn', text: t('btn_cancel') });
+    cancel.addEventListener('click', () => this.close());
+    const submit = actions.createEl('button', { cls: 'xsv-btn xsv-btn-primary', text: t('btn_view_recovery_code') });
+
+    const run = async () => {
+      errorEl.setText('');
+      submit.disabled = true;
+      try {
+        const result = await this.plugin.verifyMasterPasswordForRecovery(input.value);
+        if (!result.ok) {
+          errorEl.setText(result.error || t('err_password_required'));
+          input.value = '';
+          return;
+        }
+        this.close();
+        this.plugin.openRecoveryCodeViewer();
+      } finally {
+        submit.disabled = false;
+      }
+    };
+
+    submit.addEventListener('click', () => void run());
+    input.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        void run();
+      }
+    });
+    if (typeof input.focus === 'function') input.focus();
+  }
+
+  forceClose() {
+    this.close();
+  }
+
+  onClose() {
+    this.contentEl.empty();
+    if (this.plugin && this.plugin.verifyPasswordModal === this) this.plugin.verifyPasswordModal = null;
+  }
+}
+
 function buildQuestionControls(container, plugin, questions, answers) {
   const controls = [];
   const list = container.createDiv({ cls: 'xsv-question-list' });
@@ -3309,6 +3474,11 @@ class XUSecretVault extends Plugin {
   batchAbortRequested = false;
   lastBatchResult = null;
   pendingRecovery = null;
+  // 0.5.6：创建后待用户确认的恢复码，以及仅供「再次查看」的内存副本（永不落盘/写日志）
+  pendingRecoveryCode = '';
+  sessionRecoveryCodeRaw = '';
+  recoveryCodeModal = null;
+  verifyPasswordModal = null;
   notes = [];
   vaultState = 'unknown';
   idleDeadline = 0;
@@ -3613,6 +3783,91 @@ class XUSecretVault extends Plugin {
     return dir ? dir : this.t('vault_dir_root_label');
   }
 
+  // 0.5.6：恢复码常驻状态与再次查看
+  dismissPendingRecoveryCode() {
+    this.pendingRecoveryCode = '';
+  }
+
+  closeRecoveryModals() {
+    if (this.recoveryCodeModal) {
+      const modal = this.recoveryCodeModal;
+      this.recoveryCodeModal = null;
+      modal.forceClose();
+    }
+    if (this.verifyPasswordModal) {
+      const modal = this.verifyPasswordModal;
+      this.verifyPasswordModal = null;
+      modal.forceClose();
+    }
+  }
+
+  applyLineWidth() {
+    let leaves = [];
+    try {
+      leaves = this.app.workspace.getLeavesOfType(VIEW_TYPE);
+    } catch (error) {
+      leaves = [];
+    }
+    for (const leaf of leaves) {
+      const view = leaf && leaf.view;
+      if (view && typeof view.applyLineWidth === 'function') view.applyLineWidth();
+    }
+  }
+
+  requestRecoveryCodeView() {
+    if (this.recoveryCodeModal) {
+      this.recoveryCodeModal.focus();
+      return;
+    }
+    const modal = new VerifyMasterPasswordModal(this.app, this);
+    this.verifyPasswordModal = modal;
+    modal.open();
+  }
+
+  // 再次查看前必须验证当前主密码：已解锁走 reverify，锁定态走完整 unlock
+  async verifyMasterPasswordForRecovery(password) {
+    const text = String(password == null ? '' : password);
+    if (!text) return { ok: false, error: this.t('err_password_required') };
+    if (this.isUnlocked()) {
+      const verified = await this.reverify(text);
+      if (!verified) {
+        return { ok: false, error: this.lastReverifyError || this.t('notice_reverify_failed') };
+      }
+    } else {
+      const unlocked = await this.unlock(text);
+      if (!unlocked) {
+        return { ok: false, error: this.lastUnlockError || this.t('err_unlock_failed') };
+      }
+    }
+    if (!this.sessionRecoveryCodeRaw) {
+      return { ok: false, error: this.t('err_recovery_code_unavailable') };
+    }
+    return { ok: true };
+  }
+
+  openRecoveryCodeViewer() {
+    if (!this.sessionRecoveryCodeRaw) {
+      new Notice(this.t('err_recovery_code_unavailable'), 6000);
+      return null;
+    }
+    if (this.recoveryCodeModal) this.recoveryCodeModal.forceClose();
+    const modal = new RecoveryCodeModal(this.app, {
+      plugin: this,
+      code: formatRecoveryCode(this.sessionRecoveryCodeRaw),
+      title: this.t('setup_code_title'),
+      desc: this.t('review_code_desc'),
+      warning: this.t('review_code_warning'),
+      copyLabel: this.t('btn_copy_recovery_code'),
+      closeLabel: this.t('btn_close_recovery_code'),
+      onClose: () => {
+        if (this.recoveryCodeModal === modal) this.recoveryCodeModal = null;
+      },
+    });
+    this.recoveryCodeModal = modal;
+    modal.open();
+    return modal;
+  }
+
   // 目录选择器数据源：只返回 vault 内目录；根目录用 path === '/' 识别（不依赖 TFolder.isRoot）
   listVaultFolders() {
     const folders = [];
@@ -3891,6 +4146,15 @@ class XUSecretVault extends Plugin {
     this.sessionFileIdBase64 = session.fileIdBase64;
     this.sessionRecovery = session.recovery || null;
     this.sessionRecoveryCode = session.recoveryCode || null;
+    // 0.5.6：新格式恢复码由主密钥确定性派生，验证主密码后可重新计算并展示
+    this.sessionRecoveryCodeRaw = '';
+    if (this.sessionRecoveryCode && this.sessionRecoveryCode.derived === RECOVERY_CODE_DERIVATION) {
+      try {
+        this.sessionRecoveryCodeRaw = await this.deriveRecoveryCode(session.rawMasterKey, session.fileId);
+      } catch (error) {
+        this.sessionRecoveryCodeRaw = '';
+      }
+    }
     this.sessionKey = await importAesGcmKey(cryptoObj, session.rawDek);
     this.notes = session.data.notes || [];
     this.knownBlobHash = session.hash != null ? session.hash : null;
@@ -4128,9 +4392,28 @@ class XUSecretVault extends Plugin {
       buildWrapAadV3('recovery-code', FORMAT_VERSION, KDF_ALGO, iterations, saltBase64, CIPHER_ALGO)
     );
     return {
+      derived: RECOVERY_CODE_DERIVATION,
       kdf: { algo: KDF_ALGO, iterations, salt: saltBase64 },
       wrappedDek,
     };
+  }
+
+  // 恢复码 = HMAC-SHA256(主密钥, 派生标签|fileId) 的前 16 字节 base32。
+  // 仅依赖内存中的主密钥，不落盘、不写日志，验证主密码后可重新计算。
+  async deriveRecoveryCode(rawMasterKey, fileId) {
+    const cryptoObj = this.requireCrypto();
+    const hmacKey = await cryptoObj.subtle.importKey(
+      'raw',
+      rawMasterKey,
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['sign']
+    );
+    const message = new TextEncoder().encode(
+      RECOVERY_CODE_DERIVATION + '|' + bytesToBase64(fileId)
+    );
+    const signature = await cryptoObj.subtle.sign('HMAC', hmacKey, message);
+    return base32Encode(new Uint8Array(signature).slice(0, 16));
   }
 
   // v3 信封：payload 用 DEK；DEK 同时被主密码 KEK 与主密钥包裹；
@@ -5721,7 +6004,7 @@ class XUSecretVault extends Plugin {
     const rawDek = randomBytes(cryptoObj, DEK_BYTES);
     const rawMasterKey = randomBytes(cryptoObj, MASTER_KEY_BYTES);
     const fileId = randomBytes(cryptoObj, FILE_ID_BYTES);
-    const recoveryCode = base32Encode(randomBytes(cryptoObj, 16));
+    const recoveryCode = await this.deriveRecoveryCode(rawMasterKey, fileId);
     const recovery = questions.length
       ? await this.buildRecoveryBlock(rawMasterKey, questions, answers)
       : null;
@@ -5763,6 +6046,8 @@ class XUSecretVault extends Plugin {
       hash: await this.hashText(await this.readVaultText(path)),
       password: normalized,
     });
+    this.pendingRecoveryCode = formatRecoveryCode(recoveryCode);
+    this.sessionRecoveryCodeRaw = recoveryCode;
     this.selectedFilePath = path;
     this.vaultState = 'present';
     this.conflictPending = false;
@@ -6048,6 +6333,10 @@ class XUSecretVault extends Plugin {
     this.sessionRecovery = null;
     this.sessionRecoveryCode = null;
     this.pendingRecovery = null;
+    // 恢复码同样随锁定清空：内存与弹窗 DOM 都不保留
+    this.pendingRecoveryCode = '';
+    this.sessionRecoveryCodeRaw = '';
+    this.closeRecoveryModals();
     this.notes = [];
     this.idleDeadline = 0;
     this.idleDeadlineWall = 0;
@@ -6341,6 +6630,8 @@ class XUSecretVault extends Plugin {
     const nextReason = reason || 'background';
     // 多面板的重验尚未完成时，不被后续失焦倒计时绕过
     if (this.suspended && this.suspendReason === 'panel' && nextReason === 'background') return;
+    // 失焦/挂起：恢复码弹窗立即关闭并清 DOM，和正文遮罩同步
+    this.closeRecoveryModals();
     this.suspended = true;
     this.suspendReason = nextReason;
     if (nextReason === 'panel') {

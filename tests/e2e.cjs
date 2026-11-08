@@ -465,6 +465,24 @@ class Setting {
   setClass() {
     return this;
   }
+  addToggle(callback) {
+    const toggle = {
+      value: false,
+      handler: null,
+      setValue(value) {
+        this.value = !!value;
+        return this;
+      },
+      onChange(handler) {
+        this.handler = handler;
+        return this;
+      },
+    };
+    this.toggles = this.toggles || [];
+    this.toggles.push(toggle);
+    if (typeof callback === 'function') callback(toggle);
+    return this;
+  }
   addButton(callback) {
     const button = {
       text: '',
@@ -579,7 +597,7 @@ try {
   const plugin = new XUSecretVault(app, {
     id: 'xu-secret-vault',
     name: 'XU Secret Vault',
-    version: '0.5.5',
+    version: '0.5.6',
     minAppVersion: '1.13.0',
   });
   activePlugin = plugin;
@@ -698,16 +716,122 @@ try {
     '恢复码为 Base32、32 字符、每 4 字符分组（8 组）'
   );
   const recoveryCodeEl = findAll(view.contentEl, (el) => el.hasClass('xsv-recovery-code'))[0];
-  ok(!!recoveryCodeEl && recoveryCodeEl.textContent === initialRecoveryCode, '恢复码在界面只显示一次');
-  const savedButton = findButton(view.contentEl, '我已保存');
-  ok(!!savedButton, '恢复码步骤有「我已保存」按钮');
+  ok(!!recoveryCodeEl && recoveryCodeEl.textContent === initialRecoveryCode, '恢复码常驻页面区块并按 8 组显示');
+  ok(modals.filter((modal) => modal.isOpen).length === 0, '恢复码不使用会自动关闭的 Modal 承载');
+  // 常驻：重新渲染与等待后仍在，不自动关闭、不自动跳转
+  view.render();
+  const rerenderedCode = findAll(view.contentEl, (el) => el.hasClass('xsv-recovery-code'))[0];
+  ok(!!rerenderedCode && rerenderedCode.textContent === initialRecoveryCode, '重新渲染后恢复码仍然常驻');
+  await delay(800);
+  ok(
+    view.setupStep === 'recoveryCode' &&
+      !!findAll(view.contentEl, (el) => el.hasClass('xsv-recovery-code'))[0],
+    '等待 0.8 秒后恢复码未自动消失、未自动跳转'
+  );
+  // 复制并给出明确反馈
+  clipboard = '';
+  const copyRecoveryButton = findButton(view.contentEl, plugin.t('btn_copy_recovery_code'));
+  ok(!!copyRecoveryButton, '恢复码区块提供「复制恢复码」按钮');
+  copyRecoveryButton.click();
+  await waitFor(() => clipboard === initialRecoveryCode, '复制恢复码');
+  const recoveryCopyStatus = findAll(view.contentEl, (el) => el.hasClass('xsv-copy-status'))[0];
+  await waitFor(
+    () => !!recoveryCopyStatus && recoveryCopyStatus.textContent === plugin.t('notice_recovery_code_copied'),
+    '复制恢复码后给出明确反馈'
+  );
+  ok(
+    !!recoveryCopyStatus && recoveryCopyStatus.textContent === plugin.t('notice_recovery_code_copied'),
+    '复制恢复码后给出明确成功反馈'
+  );
+  // 失焦遮罩：恢复码不留在 DOM；回前台继续显示
+  view.maskSensitive();
+  ok(
+    !findAll(view.contentEl, (el) => el.hasClass('xsv-recovery-code')).length,
+    '失焦遮罩时恢复码不渲染'
+  );
+  ok(plugin.pendingRecoveryCode !== '', '遮罩期间待确认恢复码只保留在内存');
+  view.resumeSensitive();
+  ok(
+    findAll(view.contentEl, (el) => el.hasClass('xsv-recovery-code'))[0].textContent === initialRecoveryCode,
+    '回到前台后恢复码继续常驻'
+  );
+  const savedButton = findButton(view.contentEl, '我已妥善保存');
+  ok(!!savedButton, '恢复码步骤有「我已妥善保存」按钮');
+  ok(!findButton(view.contentEl, '我已保存'), '旧文案「我已保存」已不再使用');
   savedButton.click();
   await waitFor(
     () => plugin.isUnlocked() && plugin.settings.initializedPath === VAULT_PATH,
     '创建保险库完成'
   );
   const createMs = Date.now() - createStart;
-  ok(view.setupRecoveryCode === '', '点「我已保存」后视图状态清除恢复码');
+  ok(view.setupRecoveryCode === '', '点「我已妥善保存」后视图状态清除恢复码');
+
+  // 1c) 再次查看恢复码：必须先验证当前主密码；弹窗常驻，锁定即关闭并清 DOM
+  modals.length = 0;
+  plugin.requestRecoveryCodeView();
+  ok(
+    modals.length === 1 && modals[0].titleEl.textContent === plugin.t('recovery_code_verify_title'),
+    '「再次查看恢复码」先打开主密码验证弹窗'
+  );
+  const verifyModal = modals[0];
+  const verifyInput = findAll(verifyModal.contentEl, (el) => el.tagName === 'INPUT')[0];
+  ok(!!verifyInput && verifyInput.type === 'password', '验证弹窗使用密码输入框');
+  verifyInput.value = 'WRONG-PASSWORD-XYZ';
+  findButton(verifyModal.contentEl, plugin.t('btn_view_recovery_code')).click();
+  await waitFor(
+    () => {
+      const errorEl = findAll(verifyModal.contentEl, (el) => el.hasClass('xsv-error'))[0];
+      return String((errorEl && errorEl.textContent) || '').length > 0;
+    },
+    '错误主密码验证失败'
+  );
+  ok(plugin.recoveryCodeModal === null, '错误主密码不会打开恢复码弹窗');
+  ok(verifyModal.isOpen === true, '验证失败后弹窗保留，错误留在弹窗内');
+  restart();
+  verifyInput.value = '1';
+  findButton(verifyModal.contentEl, plugin.t('btn_view_recovery_code')).click();
+  await waitFor(() => plugin.recoveryCodeModal !== null, '正确主密码后打开恢复码弹窗');
+  const reviewModal = plugin.recoveryCodeModal;
+  ok(!!reviewModal && reviewModal.isOpen === true, '验证通过后打开恢复码弹窗');
+  ok(verifyModal.isOpen === false, '验证通过后关闭主密码验证弹窗');
+  const reviewCodeEl = findAll(reviewModal.contentEl, (el) => el.hasClass('xsv-recovery-code'))[0];
+  ok(
+    !!reviewCodeEl && reviewCodeEl.textContent === initialRecoveryCode,
+    '再次查看的恢复码与创建时一致'
+  );
+  clipboard = '';
+  findButton(reviewModal.contentEl, plugin.t('btn_copy_recovery_code')).click();
+  await waitFor(() => clipboard === initialRecoveryCode, '弹窗内复制恢复码');
+  await waitFor(
+    () =>
+      String(
+        (findAll(reviewModal.contentEl, (el) => el.hasClass('xsv-copy-status'))[0] || {}).textContent || ''
+      ) === plugin.t('notice_recovery_code_copied'),
+    '弹窗内复制反馈'
+  );
+  ok(
+    findAll(reviewModal.contentEl, (el) => el.hasClass('xsv-copy-status'))[0].textContent ===
+      plugin.t('notice_recovery_code_copied'),
+    '弹窗内复制恢复码有明确反馈'
+  );
+  await delay(800);
+  ok(
+    reviewModal.isOpen === true && plugin.recoveryCodeModal === reviewModal,
+    '恢复码弹窗等待 0.8 秒后仍打开（不自动关闭）'
+  );
+  plugin.lock();
+  ok(reviewModal.isOpen === false && plugin.recoveryCodeModal === null, '锁定后恢复码弹窗立即关闭');
+  ok(String(textOf(reviewModal.contentEl)).trim() === '', '锁定后恢复码弹窗 DOM 已清空');
+  ok(plugin.sessionRecoveryCodeRaw === '', '锁定后内存中的恢复码被清除');
+  await unlockFresh('1');
+  ok(plugin.isUnlocked() === true, '锁定后可用原主密码重新解锁');
+  const recoverySecret = initialRecoveryCode.replace(/-/g, '').slice(0, 26);
+  ok(
+    plugin.sessionRecoveryCodeRaw === recoverySecret,
+    '解锁后按信封 derived 标记重新派生恢复码（不落盘）'
+  );
+  view.masked = false;
+  view.render();
 
   ok(fileStore.has(VAULT_PATH), '创建后生成密文文件 ' + VAULT_PATH);
   ok(tmpFiles().length === 0, '原子写完成后没有残留 .tmp');
@@ -928,6 +1052,61 @@ try {
   ok(String(textOf(changeModal.contentEl)).indexOf('快速改密') >= 0, '改密码弹窗明示快速档');
   ok(String(textOf(changeModal.contentEl)).indexOf('彻底轮换') >= 0, '改密码弹窗明示彻底轮换');
   changeModal.close();
+
+  // 1d-2) 行宽开关：设置项、两态类、CSS 变量规则、持久化
+  const vaultGroup = settingDefs.find(
+    (entry) => entry.type === 'group' && entry.heading === plugin.t('setting_group_vault')
+  );
+  ok(!!vaultGroup, '设置页有保险库分组');
+  const lineWidthItem = vaultGroup.items.find((item) => item.name === plugin.t('setting_line_width'));
+  ok(!!lineWidthItem && typeof lineWidthItem.render === 'function', '设置页有「限制行宽」开关');
+  const lineWidthSetting = new Setting();
+  lineWidthItem.render(lineWidthSetting);
+  const lineToggle = lineWidthSetting.toggles[0];
+  ok(!!lineToggle && lineToggle.value === true, '「限制行宽」默认开启');
+  view.masked = false;
+  view.render();
+  const pageRootForWidth = findAll(view.contentEl, (el) => el.hasClass('xsv-page'))[0];
+  ok(!!pageRootForWidth && pageRootForWidth.hasClass('xsv-line-width'), '开启时根节点带 xsv-line-width 类');
+  ok(!!findByClass(view.contentEl, 'xsv-notes'), '笔记内容区存在');
+  const cssText = fs.readFileSync(path.join(__dirname, '..', 'styles.css'), 'utf8');
+  ok(
+    /\.xsv-page\.xsv-line-width\s+\.xsv-notes\s*\{[^}]*width:\s*100%;[^}]*max-width:\s*var\(--file-line-width,\s*700px\)/.test(
+      cssText
+    ),
+    'CSS 用 --file-line-width 变量限制笔记最大宽度（默认 700px）'
+  );
+  ok(
+    /\.xsv-page\.xsv-line-width\s+\.xsv-notes\s*\{[^}]*margin-left:\s*auto;[^}]*margin-right:\s*auto;/.test(
+      cssText
+    ),
+    'CSS 通过自动外边距实现居中'
+  );
+  ok(
+    !/\.xsv-line-width[^{]*\.xsv-file-list/.test(cssText) &&
+      !/\.xsv-line-width[^{]*\.xsv-settings/.test(cssText),
+    '行宽规则不影响文件列表与设置页'
+  );
+  await lineToggle.handler(false);
+  ok(plugin.settings.limitLineWidth === false, '关闭行宽写入设置');
+  ok(
+    !findAll(view.contentEl, (el) => el.hasClass('xsv-page'))[0].hasClass('xsv-line-width'),
+    '关闭后移除类，撑满当前编辑区'
+  );
+  const savedLineWidth = plugin.__savedData[plugin.__savedData.length - 1];
+  ok(savedLineWidth.limitLineWidth === false, '行宽开关持久化到 data.json');
+  const originalLoadData = plugin.loadData;
+  plugin.loadData = async () => JSON.parse(JSON.stringify(savedLineWidth));
+  await plugin.loadSettings();
+  ok(plugin.settings.limitLineWidth === false, '重启读取 data.json 后保持关闭');
+  delete plugin.loadData;
+  if (originalLoadData) plugin.loadData = originalLoadData;
+  await lineToggle.handler(true);
+  ok(plugin.settings.limitLineWidth === true, '行宽开关可重新开启');
+  ok(
+    findAll(view.contentEl, (el) => el.hasClass('xsv-page'))[0].hasClass('xsv-line-width'),
+    '重新开启后类恢复'
+  );
 
   // 1e) 强度估算器：典型密码与惩罚项
   const strengthCases = {

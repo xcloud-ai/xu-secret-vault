@@ -349,6 +349,14 @@
   gap: var(--xsv-sp-3);
 }
 
+/* 0.5.6 行宽开关：只作用于笔记渲染区/编辑区；文件列表、设置页、遮罩卡片不受影响 */
+.xsv-page.xsv-line-width .xsv-notes {
+  width: 100%;
+  max-width: var(--file-line-width, 700px);
+  margin-left: auto;
+  margin-right: auto;
+}
+
 .xsv-note-list {
   display: flex;
   flex-wrap: wrap;
@@ -1082,18 +1090,25 @@
   width: 100%;
 }
 
-/* 0.5.0 恢复码 */
+/* 0.5.0 恢复码；0.5.6 提高可读性并允许自由选中复制 */
 .xsv-recovery-code {
   font-family: var(--font-monospace);
-  font-size: 1.05em;
-  letter-spacing: 0.12em;
+  font-size: 1.15em;
+  letter-spacing: 0.16em;
+  line-height: 1.9;
   padding: var(--xsv-sp-4) var(--xsv-sp-5);
   border: 1px solid var(--background-modifier-border);
   border-radius: var(--xsv-radius);
   background: var(--background-secondary);
-  word-break: break-all;
-  user-select: all;
+  word-break: break-word;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
   text-align: center;
+}
+
+.xsv-copy-status {
+  min-height: 1.2em;
 }
 
 /* 0.5.0 批量改密/恢复进度 */
