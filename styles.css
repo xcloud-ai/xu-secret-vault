@@ -1184,3 +1184,42 @@
   display: flex;
   justify-content: flex-start;
 }
+
+/* 0.6.0：回收站 / .bak 恢复列表 */
+.xsv-trash-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--xsv-sp-2);
+  max-height: 50vh;
+  overflow-y: auto;
+  margin: var(--xsv-sp-3) 0;
+}
+
+.xsv-trash-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--xsv-sp-3);
+  padding: var(--xsv-sp-2) var(--xsv-sp-3);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 6px;
+}
+
+.xsv-trash-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  word-break: break-all;
+}
+
+.xsv-trash-name {
+  font-size: var(--xsv-fs-sm);
+  font-weight: 600;
+}
+
+.xsv-trash-actions {
+  display: flex;
+  gap: var(--xsv-sp-2);
+  flex-shrink: 0;
+}

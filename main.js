@@ -56,6 +56,14 @@ const BACKOFF_MAX_MS = 30000;
 const DEFAULT_NOTE_ID = 'note-primary';
 // 0.5.6：恢复码由主密钥确定性派生，才能在验证主密码后重新查看；不落盘、不写日志
 const RECOVERY_CODE_DERIVATION = 'hmac-sha256-master-v1';
+// 0.6.0 基线：批量改密日志、回收站索引的显式版本号。
+// 以后只能新增可选字段，不得修改已有字段语义；破坏性变更必须提升版本号并写迁移规则。
+const BATCH_JOURNAL_VERSION = 1;
+const BATCH_JOURNAL_NAME = '.xsv-batch.json';
+const BATCH_BACKUP_PREFIX = '.xsv-batch-backup-';
+const TRASH_DIR_NAME = '.xsv-trash';
+const TRASH_INDEX_NAME = 'index.json';
+const TRASH_INDEX_VERSION = 1;
 
 const DEFAULT_SETTINGS = {
   language: 'zh',
@@ -118,10 +126,10 @@ const I18N = {
     rename_file_title: '重命名 / 移动文件',
     btn_rename_file: '重命名',
     btn_delete_file: '删除',
-    confirm_delete_file: '删除文件「{name}」？此操作不可撤销，文件内容会一起删除。',
+    confirm_delete_file: '删除文件「{name}」？文件会移入回收站，可在设置中恢复或永久删除。',
     notice_file_created: '已创建文件「{name}」。',
     notice_file_renamed: '已重命名文件「{name}」。',
-    notice_file_deleted: '文件已删除。',
+    notice_file_deleted: '文件已移入回收站。',
     err_file_wrong_password: '该文件不是用当前主密码加密，已保持当前文件不变。',
     err_file_name_exists: '同名文件已存在，请换一个名字或分组。',
     err_file_name_invalid: '文件名为空，或清洗后没有可用字符。',
@@ -174,6 +182,7 @@ const I18N = {
     err_vault_dir_missing: '目录不存在，请先在 vault 中创建该目录。',
     err_vault_dir_not_folder: '目标路径不是目录，已拒绝。',
     err_vault_dir_conflict: '新目录中已存在同名文件「{name}」，迁移已取消，未移动任何文件。',
+    err_vault_dir_busy: '有未完成的批量改密或正在进行的批量任务，请先处理后再切换目录。',
     notice_vault_dir_migration_failed: '迁移失败，已回滚 {count} 个已移动的文件，目录未切换。',
     notice_vault_dir_rollback_failed: '迁移失败，且有文件未能回滚，请手动检查目录「{path}」。',
     setting_auto_lock: '自动锁定（分钟）',
@@ -332,6 +341,70 @@ const I18N = {
     question_custom: '自定义问题…',
     btn_continue: '继续',
     btn_choose_placeholder: '请选择问题…',
+    // 0.6.0：批量改密崩溃恢复（journal v1）
+    batch_recovery_title: '上次批量改密未完成',
+    batch_recovery_desc: '检测到上次批量改密在第 {current}/{total} 个文件处中断（状态：{status}）。可以回滚到旧密码，或继续完成并把全部文件统一为新密码。',
+    batch_recovery_status_running: '进行中',
+    batch_recovery_status_rolling_back: '回滚未完成',
+    btn_batch_rollback: '回滚到旧密码',
+    btn_batch_continue: '继续完成改密',
+    btn_later: '稍后处理',
+    batch_rollback_confirm: '确定回滚？将用备份把全部 {count} 个文件恢复为改密前的旧密码。',
+    batch_rollback_done: '已回滚 {count} 个文件到旧密码。',
+    batch_rollback_failed: '回滚未全部成功：{count} 个文件失败。请重试，或从备份目录手动恢复。',
+    batch_continue_title: '继续完成改密',
+    batch_continue_desc: '逐个检查文件：已用新密码写好的会跳过，其余用旧密码解开后改写为新密码。完成后需要重新解锁。',
+    batch_continue_old: '旧主密码',
+    batch_continue_new: '新主密码',
+    batch_continue_confirm: '确认新主密码',
+    batch_continue_done: '已把全部文件统一为新的主密码，请用新密码重新解锁。',
+    batch_continue_partial: '已处理 {done}/{total} 个文件，其余失败。可修复后重试。',
+    batch_continue_mode: '改密方式：{mode}',
+    mode_quick_short: '快速改密',
+    mode_full_short: '彻底轮换',
+    notice_batch_recovery_found: '检测到上次批量改密未完成，请在设置中处理。',
+    setting_batch_recovery: '未完成的批量改密',
+    setting_batch_recovery_desc: '上次改密可能被强制退出打断，文件可能新旧密码混杂。可回滚到旧密码，或继续完成。',
+    btn_handle_batch_recovery: '处理未完成的改密',
+    notice_batch_recovery_none: '当前没有未完成的批量改密。',
+    err_batch_recovery_no_backup: '缺少备份文件，无法自动回滚；请从备份目录手动恢复。',
+    err_batch_recovery_ambiguous: '文件「{name}」既不能用新密码也不能用旧密码打开，已中止，未再改动任何文件。请确认密码后重试。',
+    // 0.6.0：写入中断留下的 .bak
+    notice_bak_restored: '已自动恢复 {count} 个缺失的保险库文件（来自 .bak）。请重新解锁。',
+    notice_bak_pending: '发现 {count} 个旧密文备份（.bak）与正式文件并存，请选择恢复旧版或删除备份。',
+    bak_title: '发现旧密文备份',
+    bak_desc: '这些 .bak 是写入中断时留下的旧版本。正式文件仍存在时不会自动替换，请逐一处理。',
+    btn_bak_restore: '用备份恢复旧版',
+    btn_bak_delete: '删除备份',
+    confirm_bak_restore: '用备份覆盖正式文件「{name}」？当前正式文件会被替换为备份内容。',
+    notice_bak_restored_one: '已用备份恢复「{name}」。请重新解锁。',
+    notice_bak_deleted: '已删除备份「{name}」。',
+    err_bak_restore_failed: '恢复备份失败，请检查文件权限。',
+    err_bak_delete_failed: '删除备份失败，请检查文件权限。',
+    // 0.6.0：回收站
+    setting_trash: '回收站',
+    setting_trash_desc: '删除的文件会先移入存放位置下的 .xsv-trash 目录，可在回收站恢复或永久删除。',
+    btn_open_trash: '打开回收站',
+    trash_title: '回收站',
+    trash_empty: '回收站是空的。',
+    trash_desc: '这里的文件仍是加密密文，只能通过原文件名识别。恢复时若原位置已有同名文件会被拒绝。',
+    btn_trash_restore: '恢复',
+    btn_trash_purge: '永久删除',
+    btn_trash_empty: '清空回收站',
+    confirm_trash_purge: '永久删除「{name}」？此操作不可撤销。',
+    confirm_trash_empty: '清空回收站？其中 {count} 个文件将被永久删除，不可撤销。',
+    notice_trash_restored: '已恢复「{name}」。',
+    notice_trash_purged: '已永久删除「{name}」。',
+    notice_trash_emptied: '回收站已清空。',
+    err_trash_failed: '无法写入回收站，已取消删除。请检查磁盘空间与写入权限。',
+    err_trash_target_exists: '原位置已存在同名文件，未恢复。请先重命名或删除现有文件。',
+    err_trash_restore_failed: '恢复失败，请检查文件权限。',
+    confirm_delete_file_title: '删除文件',
+    // 0.6.0：写入超限与恢复入口
+    err_vault_write_too_large: '写入内容超过 8 MB 上限，无法保存。请拆分条目后重试。',
+    setting_recovery_repair: '用恢复码修复保险库',
+    setting_recovery_repair_desc: '忘记主密码或文件无法解锁时，用恢复码或三道密保问题找回。',
+    btn_recovery_repair: '开始修复',
   },
   en: {
     cmd_open: 'Open secret vault',
@@ -378,10 +451,10 @@ const I18N = {
     rename_file_title: 'Rename / move file',
     btn_rename_file: 'Rename',
     btn_delete_file: 'Delete',
-    confirm_delete_file: 'Delete file "{name}"? This cannot be undone and its contents will be deleted too.',
+    confirm_delete_file: 'Delete file "{name}"? It will be moved to the trash, where you can restore or permanently delete it in settings.',
     notice_file_created: 'Created file "{name}".',
     notice_file_renamed: 'Renamed file "{name}".',
-    notice_file_deleted: 'File deleted.',
+    notice_file_deleted: 'File moved to the trash.',
     err_file_wrong_password: 'This file is not encrypted with the current master password. The current file was left unchanged.',
     err_file_name_exists: 'A file with that name already exists. Choose another name or group.',
     err_file_name_invalid: 'The file name is empty or has no usable characters after sanitizing.',
@@ -434,6 +507,7 @@ const I18N = {
     err_vault_dir_missing: 'Folder does not exist. Create it in the vault first.',
     err_vault_dir_not_folder: 'The target path is not a folder; rejected.',
     err_vault_dir_conflict: 'A file with the same name already exists in the new folder ("{name}"). Migration cancelled; nothing was moved.',
+    err_vault_dir_busy: 'A batch task is running or a password change is unfinished. Handle it before switching folders.',
     notice_vault_dir_migration_failed: 'Migration failed; rolled back {count} moved file(s). The folder was not switched.',
     notice_vault_dir_rollback_failed: 'Migration failed and some files could not be rolled back. Check folder "{path}" manually.',
     setting_auto_lock: 'Auto-lock (minutes)',
@@ -592,6 +666,70 @@ const I18N = {
     question_custom: 'Custom question…',
     btn_continue: 'Continue',
     btn_choose_placeholder: 'Choose a question…',
+    // 0.6.0: batch password-change crash recovery (journal v1)
+    batch_recovery_title: 'The last batch password change did not finish',
+    batch_recovery_desc: 'The last batch change stopped at file {current}/{total} (status: {status}). You can roll back to the old password, or finish the job so every file uses the new password.',
+    batch_recovery_status_running: 'running',
+    batch_recovery_status_rolling_back: 'rollback incomplete',
+    btn_batch_rollback: 'Roll back to old password',
+    btn_batch_continue: 'Finish the change',
+    btn_later: 'Later',
+    batch_rollback_confirm: 'Roll back? All {count} file(s) will be restored from the backup to the old password.',
+    batch_rollback_done: 'Rolled back {count} file(s) to the old password.',
+    batch_rollback_failed: 'Rollback did not fully succeed: {count} file(s) failed. Retry or restore manually from the backup folder.',
+    batch_continue_title: 'Finish the password change',
+    batch_continue_desc: 'Each file is checked: files already written with the new password are skipped; the rest are opened with the old password and rewritten with the new one. Unlock again afterwards.',
+    batch_continue_old: 'Old master password',
+    batch_continue_new: 'New master password',
+    batch_continue_confirm: 'Confirm new master password',
+    batch_continue_done: 'All files now use the new master password. Unlock again with it.',
+    batch_continue_partial: 'Processed {done}/{total} file(s); the rest failed. Fix and retry.',
+    batch_continue_mode: 'Mode: {mode}',
+    mode_quick_short: 'Quick change',
+    mode_full_short: 'Full rotation',
+    notice_batch_recovery_found: 'The last batch password change did not finish. Handle it in settings.',
+    setting_batch_recovery: 'Unfinished batch password change',
+    setting_batch_recovery_desc: 'The last change may have been killed, leaving files with mixed old/new passwords. Roll back or finish it.',
+    btn_handle_batch_recovery: 'Handle unfinished change',
+    notice_batch_recovery_none: 'There is no unfinished batch password change.',
+    err_batch_recovery_no_backup: 'A backup file is missing, so automatic rollback is impossible. Restore manually from the backup folder.',
+    err_batch_recovery_ambiguous: 'File "{name}" opens with neither the new nor the old password. Aborted without changing anything else. Check the passwords and retry.',
+    // 0.6.0: .bak left by an interrupted write
+    notice_bak_restored: 'Restored {count} missing vault file(s) from .bak. Unlock again.',
+    notice_bak_pending: 'Found {count} old ciphertext backup(s) (.bak) next to live files. Choose to restore the old version or delete the backup.',
+    bak_title: 'Old ciphertext backups found',
+    bak_desc: 'These .bak files are old versions left by an interrupted write. Live files are never replaced automatically; handle them one by one.',
+    btn_bak_restore: 'Restore old version',
+    btn_bak_delete: 'Delete backup',
+    confirm_bak_restore: 'Overwrite the live file "{name}" with its backup? The current file will be replaced.',
+    notice_bak_restored_one: 'Restored "{name}" from its backup. Unlock again.',
+    notice_bak_deleted: 'Deleted backup "{name}".',
+    err_bak_restore_failed: 'Could not restore the backup. Check file permissions.',
+    err_bak_delete_failed: 'Could not delete the backup. Check file permissions.',
+    // 0.6.0: trash
+    setting_trash: 'Trash',
+    setting_trash_desc: 'Deleted files are first moved to .xsv-trash under the storage folder, where you can restore or permanently delete them.',
+    btn_open_trash: 'Open trash',
+    trash_title: 'Trash',
+    trash_empty: 'The trash is empty.',
+    trash_desc: 'Files here are still ciphertext and are identified only by their original names. Restoring is refused if a file with the same name exists at the original path.',
+    btn_trash_restore: 'Restore',
+    btn_trash_purge: 'Delete permanently',
+    btn_trash_empty: 'Empty trash',
+    confirm_trash_purge: 'Permanently delete "{name}"? This cannot be undone.',
+    confirm_trash_empty: 'Empty the trash? {count} file(s) will be permanently deleted. This cannot be undone.',
+    notice_trash_restored: 'Restored "{name}".',
+    notice_trash_purged: 'Permanently deleted "{name}".',
+    notice_trash_emptied: 'Trash emptied.',
+    err_trash_failed: 'Could not write to the trash, so the delete was cancelled. Check disk space and write permissions.',
+    err_trash_target_exists: 'A file with the same name already exists at the original path, so nothing was restored. Rename or delete it first.',
+    err_trash_restore_failed: 'Restore failed. Check file permissions.',
+    confirm_delete_file_title: 'Delete file',
+    // 0.6.0: write limit and recovery entry
+    err_vault_write_too_large: 'The content exceeds the 8 MB write limit and cannot be saved. Split the entries and retry.',
+    setting_recovery_repair: 'Repair vault with recovery code',
+    setting_recovery_repair_desc: 'If the master password is forgotten or files cannot be unlocked, recover with the recovery code or the three security questions.',
+    btn_recovery_repair: 'Start repair',
   },
 };
 
@@ -1381,6 +1519,48 @@ class SecretVaultSettingTab extends PluginSettingTab {
               setting.addButton((button) => {
                 button.setButtonText(t('btn_view_recovery_code')).onClick(() => {
                   plugin.requestRecoveryCodeView();
+                });
+              });
+            },
+          },
+          {
+            // 0.6.0：忘记主密码时的显式修复入口，不再只能从解锁页进入
+            name: t('setting_recovery_repair'),
+            desc: t('setting_recovery_repair_desc'),
+            render: (setting) => {
+              setting.addButton((button) => {
+                button.setButtonText(t('btn_recovery_repair')).onClick(() => {
+                  new ForgotPasswordModal(plugin.app, plugin, () => {
+                    plugin.refreshViews();
+                  }).open();
+                });
+              });
+            },
+          },
+          {
+            // 0.6.0：批量改密被强杀后，日志会一直保留到用户显式处理
+            name: t('setting_batch_recovery'),
+            desc: t('setting_batch_recovery_desc'),
+            render: (setting) => {
+              setting.addButton((button) => {
+                button.setButtonText(t('btn_handle_batch_recovery')).onClick(() => {
+                  if (!plugin.pendingBatch) {
+                    new Notice(t('notice_batch_recovery_none'), 4000);
+                    return;
+                  }
+                  new BatchRecoveryModal(plugin.app, plugin, plugin.pendingBatch).open();
+                });
+              });
+            },
+          },
+          {
+            // 0.6.0：删除改为进回收站，设置页提供恢复/永久删除入口
+            name: t('setting_trash'),
+            desc: t('setting_trash_desc'),
+            render: (setting) => {
+              setting.addButton((button) => {
+                button.setButtonText(t('btn_open_trash')).onClick(() => {
+                  new TrashModal(plugin.app, plugin).open();
                 });
               });
             },
@@ -2272,7 +2452,7 @@ class SecretVaultView extends ItemView {
           if (!this.plugin.isUnlocked()) return;
           new ConfirmModal(
             this.plugin.app,
-            this.plugin.t('confirm_delete_file', { name: file.name }),
+            this.plugin.t('confirm_delete_file_title'),
             this.plugin.t('confirm_delete_file', { name: file.name }),
             this.plugin.t('btn_delete_file'),
             this.plugin.t('btn_cancel'),
@@ -2879,6 +3059,379 @@ class VaultDirChangeModal extends Modal {
   }
 }
 
+/* 0.6.0：批量改密崩溃恢复 —— 回滚 / 继续 / 稍后 */
+class BatchRecoveryModal extends Modal {
+  constructor(app, plugin, journal) {
+    super(app);
+    this.plugin = plugin;
+    this.journal = journal || {};
+    this.busy = false;
+  }
+
+  onOpen() {
+    const t = (key, vars) => this.plugin.t(key, vars);
+    const journal = this.journal;
+    const targets = Array.isArray(journal.targets) ? journal.targets : [];
+    const completed = Array.isArray(journal.completed) ? journal.completed : [];
+    this.titleEl.setText(t('batch_recovery_title'));
+    this.contentEl.createEl('p', {
+      text: t('batch_recovery_desc', {
+        current: completed.length,
+        total: targets.length,
+        status:
+          journal.status === 'rolling-back'
+            ? t('batch_recovery_status_rolling_back')
+            : t('batch_recovery_status_running'),
+      }),
+    });
+    this.progressEl = this.contentEl.createDiv({ cls: 'xsv-hint' });
+    const actions = this.contentEl.createDiv({ cls: 'xsv-modal-actions' });
+    const later = actions.createEl('button', { cls: 'xsv-btn', text: t('btn_later') });
+    later.addEventListener('click', () => this.close());
+    const rollback = actions.createEl('button', {
+      cls: 'xsv-btn xsv-btn-danger',
+      text: t('btn_batch_rollback'),
+    });
+    rollback.addEventListener('click', () => {
+      if (this.busy) return;
+      new ConfirmModal(
+        this.app,
+        t('btn_batch_rollback'),
+        t('batch_rollback_confirm', { count: targets.length }),
+        t('btn_batch_rollback'),
+        t('btn_cancel'),
+        () => void this.runRollback()
+      ).open();
+    });
+    const resume = actions.createEl('button', {
+      cls: 'xsv-btn xsv-btn-primary',
+      text: t('btn_batch_continue'),
+    });
+    resume.addEventListener('click', () => {
+      if (this.busy) return;
+      new BatchContinueModal(this.app, this.plugin, journal).open();
+      this.close();
+    });
+  }
+
+  async runRollback() {
+    const t = (key, vars) => this.plugin.t(key, vars);
+    this.busy = true;
+    this.progressEl.setText(t('batch_recovery_status_running'));
+    try {
+      const result = await this.plugin.rollbackPendingBatch(this.journal, (done, total) => {
+        this.progressEl.setText(done + '/' + total);
+      });
+      if (result.failed) this.progressEl.setText(t('batch_rollback_failed', { count: result.failed }));
+      else {
+        this.progressEl.setText(t('batch_rollback_done', { count: result.count }));
+        globalThis.setTimeout(() => this.close(), 800);
+      }
+    } catch (error) {
+      this.progressEl.setText(errorMessage(error));
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  onClose() {
+    this.contentEl.empty();
+  }
+}
+
+/* 0.6.0：继续完成批量改密（旧密码 → 新密码） */
+class BatchContinueModal extends Modal {
+  constructor(app, plugin, journal) {
+    super(app);
+    this.plugin = plugin;
+    this.journal = journal || {};
+    this.busy = false;
+  }
+
+  onOpen() {
+    const t = (key, vars) => this.plugin.t(key, vars);
+    this.titleEl.setText(t('batch_continue_title'));
+    this.contentEl.createEl('p', { text: t('batch_continue_desc') });
+    const mode =
+      this.journal.mode === 'full' ? t('mode_full_short') : t('mode_quick_short');
+    this.contentEl.createDiv({ cls: 'xsv-hint', text: t('batch_continue_mode', { mode }) });
+    const current = this.contentEl.createEl('input', { cls: 'xsv-input', type: 'password' });
+    current.placeholder = t('batch_continue_old');
+    current.autocomplete = 'current-password';
+    const next = this.contentEl.createEl('input', { cls: 'xsv-input', type: 'password' });
+    next.placeholder = t('batch_continue_new');
+    next.autocomplete = 'new-password';
+    const confirm = this.contentEl.createEl('input', { cls: 'xsv-input', type: 'password' });
+    confirm.placeholder = t('batch_continue_confirm');
+    confirm.autocomplete = 'new-password';
+    const error = this.contentEl.createDiv({ cls: 'xsv-error' });
+    const progress = this.contentEl.createDiv({ cls: 'xsv-hint' });
+    const actions = this.contentEl.createDiv({ cls: 'xsv-modal-actions' });
+    const cancel = actions.createEl('button', { cls: 'xsv-btn', text: t('btn_cancel') });
+    cancel.addEventListener('click', () => this.close());
+    const submit = actions.createEl('button', {
+      cls: 'xsv-btn xsv-btn-primary',
+      text: t('btn_batch_continue'),
+    });
+    submit.addEventListener('click', () => {
+      if (this.busy) return;
+      error.setText('');
+      if (!current.value) {
+        error.setText(t('err_old_password_wrong'));
+        return;
+      }
+      if (!next.value) {
+        error.setText(t('err_password_required'));
+        return;
+      }
+      if (next.value !== confirm.value) {
+        error.setText(t('err_password_mismatch'));
+        return;
+      }
+      this.busy = true;
+      submit.disabled = true;
+      void this.plugin
+        .continuePendingBatch(this.journal, current.value, next.value, (done, total) => {
+          progress.setText(done + '/' + total);
+        })
+        .then((result) => {
+          new Notice(t('batch_continue_done'), 8000);
+          this.close();
+          return result;
+        })
+        .catch((resumeError) => {
+          progress.setText('');
+          error.setText(errorMessage(resumeError));
+        })
+        .finally(() => {
+          this.busy = false;
+          submit.disabled = false;
+        });
+    });
+  }
+
+  onClose() {
+    this.contentEl.empty();
+  }
+}
+
+/* 0.6.0：启动时处理写入中断留下的 .bak */
+class OrphanBackupModal extends Modal {
+  constructor(app, plugin, items) {
+    super(app);
+    this.plugin = plugin;
+    this.items = Array.isArray(items) ? items.slice() : [];
+    this.busy = false;
+  }
+
+  onOpen() {
+    this.render();
+  }
+
+  render() {
+    const t = (key, vars) => this.plugin.t(key, vars);
+    this.titleEl.setText(t('bak_title'));
+    this.contentEl.empty();
+    this.contentEl.createEl('p', { text: t('bak_desc') });
+    if (!this.items.length) {
+      this.contentEl.createDiv({ cls: 'xsv-hint', text: t('notice_bak_deleted', { name: '' }) });
+      this.close();
+      return;
+    }
+    const list = this.contentEl.createDiv({ cls: 'xsv-trash-list' });
+    for (const item of this.items) {
+      const row = list.createDiv({ cls: 'xsv-trash-item' });
+      const main = row.createDiv({ cls: 'xsv-trash-main' });
+      main.createDiv({ cls: 'xsv-trash-name', text: item.displayName });
+      main.createDiv({ cls: 'xsv-hint', text: item.path });
+      const actions = row.createDiv({ cls: 'xsv-trash-actions' });
+      const restore = actions.createEl('button', {
+        cls: 'xsv-btn xsv-btn-small',
+        text: t('btn_bak_restore'),
+      });
+      restore.addEventListener('click', () => {
+        if (this.busy) return;
+        new ConfirmModal(
+          this.app,
+          t('btn_bak_restore'),
+          t('confirm_bak_restore', { name: item.displayName }),
+          t('btn_bak_restore'),
+          t('btn_cancel'),
+          () => void this.run(item, 'restore')
+        ).open();
+      });
+      const remove = actions.createEl('button', {
+        cls: 'xsv-btn xsv-btn-small xsv-btn-danger',
+        text: t('btn_bak_delete'),
+      });
+      remove.addEventListener('click', () => {
+        if (this.busy) return;
+        void this.run(item, 'delete');
+      });
+    }
+    const footer = this.contentEl.createDiv({ cls: 'xsv-modal-actions' });
+    const later = footer.createEl('button', { cls: 'xsv-btn', text: t('btn_later') });
+    later.addEventListener('click', () => this.close());
+  }
+
+  async run(item, action) {
+    const t = (key, vars) => this.plugin.t(key, vars);
+    this.busy = true;
+    try {
+      if (action === 'restore') {
+        const ok = await this.plugin.restoreOrphanBackup(item);
+        if (ok) {
+          new Notice(t('notice_bak_restored_one', { name: item.displayName }), 5000);
+          this.items = this.items.filter((entry) => entry.path !== item.path);
+        } else {
+          new Notice(t('err_bak_restore_failed'), 5000);
+        }
+      } else {
+        const ok = await this.plugin.deleteOrphanBackup(item);
+        if (ok) {
+          new Notice(t('notice_bak_deleted', { name: item.displayName }), 4000);
+          this.items = this.items.filter((entry) => entry.path !== item.path);
+        } else {
+          new Notice(t('err_bak_delete_failed'), 5000);
+        }
+      }
+      this.render();
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  onClose() {
+    this.contentEl.empty();
+  }
+}
+
+/* 0.6.0：回收站查看 / 恢复 / 永久删除 */
+class TrashModal extends Modal {
+  constructor(app, plugin) {
+    super(app);
+    this.plugin = plugin;
+    this.index = { version: TRASH_INDEX_VERSION, entries: [] };
+    this.busy = false;
+  }
+
+  onOpen() {
+    const t = (key, vars) => this.plugin.t(key, vars);
+    this.titleEl.setText(t('trash_title'));
+    this.bodyEl = this.contentEl.createDiv();
+    const footer = this.contentEl.createDiv({ cls: 'xsv-modal-actions' });
+    const empty = footer.createEl('button', {
+      cls: 'xsv-btn xsv-btn-danger',
+      text: t('btn_trash_empty'),
+    });
+    empty.addEventListener('click', () => {
+      if (this.busy || !this.index.entries.length) return;
+      new ConfirmModal(
+        this.app,
+        t('btn_trash_empty'),
+        t('confirm_trash_empty', { count: this.index.entries.length }),
+        t('btn_trash_empty'),
+        t('btn_cancel'),
+        () => void this.runEmpty()
+      ).open();
+    });
+    const close = footer.createEl('button', { cls: 'xsv-btn', text: t('btn_cancel') });
+    close.addEventListener('click', () => this.close());
+    void this.refresh();
+  }
+
+  async refresh() {
+    this.index = await this.plugin.readTrashIndex();
+    this.render();
+  }
+
+  render() {
+    const t = (key, vars) => this.plugin.t(key, vars);
+    this.bodyEl.empty();
+    this.bodyEl.createEl('p', { text: t('trash_desc') });
+    const entries = this.index.entries || [];
+    if (!entries.length) {
+      this.bodyEl.createDiv({ cls: 'xsv-hint', text: t('trash_empty') });
+      return;
+    }
+    const list = this.bodyEl.createDiv({ cls: 'xsv-trash-list' });
+    for (const entry of entries) {
+      const row = list.createDiv({ cls: 'xsv-trash-item' });
+      const main = row.createDiv({ cls: 'xsv-trash-main' });
+      main.createDiv({ cls: 'xsv-trash-name', text: entry.displayName || entry.originalPath });
+      main.createDiv({ cls: 'xsv-hint', text: entry.originalPath });
+      main.createDiv({
+        cls: 'xsv-hint',
+        text: fileMtimeText(new Date(entry.deletedAt || 0).getTime() || 0),
+      });
+      const actions = row.createDiv({ cls: 'xsv-trash-actions' });
+      const restore = actions.createEl('button', {
+        cls: 'xsv-btn xsv-btn-small',
+        text: t('btn_trash_restore'),
+      });
+      restore.addEventListener('click', () => {
+        if (this.busy) return;
+        void this.runRestore(entry);
+      });
+      const purge = actions.createEl('button', {
+        cls: 'xsv-btn xsv-btn-small xsv-btn-danger',
+        text: t('btn_trash_purge'),
+      });
+      purge.addEventListener('click', () => {
+        if (this.busy) return;
+        new ConfirmModal(
+          this.app,
+          t('btn_trash_purge'),
+          t('confirm_trash_purge', { name: entry.displayName || entry.originalPath }),
+          t('btn_trash_purge'),
+          t('btn_cancel'),
+          () => void this.runPurge(entry)
+        ).open();
+      });
+    }
+  }
+
+  async runRestore(entry) {
+    const t = (key, vars) => this.plugin.t(key, vars);
+    this.busy = true;
+    try {
+      const result = await this.plugin.restoreTrashEntry(entry);
+      if (result.ok) new Notice(t('notice_trash_restored', { name: entry.displayName }), 4000);
+      else new Notice(t(result.reason === 'exists' ? 'err_trash_target_exists' : 'err_trash_restore_failed'), 6000);
+      await this.refresh();
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  async runPurge(entry) {
+    const t = (key, vars) => this.plugin.t(key, vars);
+    this.busy = true;
+    try {
+      const ok = await this.plugin.purgeTrashEntry(entry);
+      new Notice(t(ok ? 'notice_trash_purged' : 'err_trash_restore_failed', { name: entry.displayName }), 4000);
+      await this.refresh();
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  async runEmpty() {
+    this.busy = true;
+    try {
+      await this.plugin.emptyTrash();
+      new Notice(this.plugin.t('notice_trash_emptied'), 4000);
+      await this.refresh();
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  onClose() {
+    this.contentEl.empty();
+  }
+}
+
 // 目录建议器：只列 vault 内目录；limit=0 防止长列表被截断
 class FolderSuggest extends AbstractInputSuggest {
   constructor(app, textInputEl, plugin, onChoose) {
@@ -3473,6 +4026,9 @@ class XUSecretVault extends Plugin {
   batchActive = false;
   batchAbortRequested = false;
   lastBatchResult = null;
+  // 0.6.0：落盘的批量改密日志（崩溃恢复）与启动时发现的 .bak 列表
+  pendingBatch = null;
+  orphanBackups = [];
   pendingRecovery = null;
   // 0.5.6：创建后待用户确认的恢复码，以及仅供「再次查看」的内存副本（永不落盘/写日志）
   pendingRecoveryCode = '';
@@ -3589,6 +4145,12 @@ class XUSecretVault extends Plugin {
 
     this.app.workspace.onLayoutReady(() => {
       if (!this.cryptoApi) new Notice(this.t('err_crypto_unavailable'), 10000);
+      // 0.6.0：布局就绪后再扫 .bak 与未完成批量改密（可能需要弹窗）
+      void (async () => {
+        await this.cleanupStaleTempFiles();
+        await this.recoverOrphanBackups();
+        await this.detectPendingBatchRecovery();
+      })();
       // 旧版侧栏视图类型已不再注册：清掉工作区里残留的旧 leaf，
       // 避免它作为未知视图残留在侧栏，与新整页入口形成两个入口
       const cleanupLegacy = () => {
@@ -3783,6 +4345,39 @@ class XUSecretVault extends Plugin {
     return dir ? dir : this.t('vault_dir_root_label');
   }
 
+  // 0.6.0：插件自己的落盘结构（批次日志/备份/回收站）不参与文件列表与批处理
+  internalPath(name) {
+    const dir = this.getVaultDir();
+    return dir ? dir + '/' + name : name;
+  }
+
+  batchJournalPath() {
+    return this.internalPath(BATCH_JOURNAL_NAME);
+  }
+
+  batchBackupDir(id) {
+    return this.internalPath(BATCH_BACKUP_PREFIX + id);
+  }
+
+  trashDirPath() {
+    return this.internalPath(TRASH_DIR_NAME);
+  }
+
+  trashIndexPath() {
+    return this.trashDirPath() + '/' + TRASH_INDEX_NAME;
+  }
+
+  isInternalPath(path) {
+    const normalized = String(path == null ? '' : path).replace(/\\/g, '/');
+    const segments = normalized.split('/');
+    return segments.some(
+      (segment) =>
+        segment === TRASH_DIR_NAME ||
+        segment === BATCH_JOURNAL_NAME ||
+        segment.indexOf(BATCH_BACKUP_PREFIX) === 0
+    );
+  }
+
   // 0.5.6：恢复码常驻状态与再次查看
   dismissPendingRecoveryCode() {
     this.pendingRecoveryCode = '';
@@ -3954,6 +4549,7 @@ class XUSecretVault extends Plugin {
       for (const filePath of Array.isArray(listed.files) ? listed.files : []) {
         const full = normalizeRelativePath(filePath);
         const base = full.slice(full.lastIndexOf('/') + 1);
+        if (this.isInternalPath(full)) continue;
         if (!/\.enc$/i.test(base)) continue;
         if (/\.tmp-[0-9]{8}-[0-9]{6}-[A-Za-z0-9]{1,8}$/.test(base)) continue;
         if (seen.has(full)) continue;
@@ -3970,6 +4566,10 @@ class XUSecretVault extends Plugin {
 
   // 切换目录：新目录为空而旧目录有文件时必须先让用户选择迁移或保留
   async requestVaultDirChange(rawDir) {
+    if (this.batchActive || this.pendingBatch) {
+      new Notice(this.t('err_vault_dir_busy'), 6000);
+      return { ok: false, reason: 'busy' };
+    }
     const validation = await this.validateVaultDir(rawDir);
     if (!validation.ok) {
       new Notice(validation.message, 5000);
@@ -4036,6 +4636,12 @@ class XUSecretVault extends Plugin {
           await adapter.rename(item.from, item.to);
           done.push(item);
         }
+        // 回收站属于保险库内部结构，随用户文件一起迁移，避免切换后无法访问
+        try {
+          await this.moveTrashDir(fromDir, toDir);
+        } catch (trashError) {
+          console.error('[' + PLUGIN_ID + '] move trash dir failed:', trashError);
+        }
         return { ok: true, moved: done.length };
       } catch (error) {
         const rollbackFailed = await rollback();
@@ -4043,6 +4649,73 @@ class XUSecretVault extends Plugin {
       }
     });
     return result || { ok: false, reason: 'failed', moved: 0, rollbackFailed: 0 };
+  }
+
+  // 0.6.0：目录迁移时同步搬运 .xsv-trash，并改写索引里的 trashPath
+  async moveTrashDir(fromDir, toDir) {
+    const adapter = this.app.vault.adapter;
+    const from = fromDir ? fromDir + '/' + TRASH_DIR_NAME : TRASH_DIR_NAME;
+    const to = toDir ? toDir + '/' + TRASH_DIR_NAME : TRASH_DIR_NAME;
+    if (from === to) return { ok: true, moved: 0 };
+    let fromExists = false;
+    try {
+      fromExists = await adapter.exists(from);
+    } catch (error) {
+      return { ok: false, moved: 0 };
+    }
+    if (!fromExists) return { ok: true, moved: 0 };
+    if (await adapter.exists(to)) return { ok: false, moved: 0 };
+    let index = null;
+    try {
+      const indexText = await adapter.read(from + '/' + TRASH_INDEX_NAME);
+      index = JSON.parse(indexText);
+    } catch (error) {
+      index = null;
+    }
+    const files = [];
+    const walk = async (dir) => {
+      let listed = null;
+      try {
+        listed = await adapter.list(dir);
+      } catch (error) {
+        return;
+      }
+      if (!listed) return;
+      for (const file of Array.isArray(listed.files) ? listed.files : []) files.push(file);
+      for (const folder of Array.isArray(listed.folders) ? listed.folders : []) {
+        await walk(normalizeRelativePath(folder));
+      }
+    };
+    await walk(from);
+    let moved = 0;
+    for (const file of files) {
+      const relative = file.slice(from.length + 1);
+      const destination = to + '/' + relative;
+      await this.ensureParentDir(destination);
+      await adapter.rename(file, destination);
+      moved += 1;
+    }
+    if (index && Array.isArray(index.entries)) {
+      for (const entry of index.entries) {
+        if (entry.trashPath && entry.trashPath.indexOf(from + '/') === 0) {
+          entry.trashPath = to + '/' + entry.trashPath.slice(from.length + 1);
+        }
+      }
+      const text = JSON.stringify(
+        Object.assign({ version: TRASH_INDEX_VERSION }, index, { updatedAt: new Date().toISOString() }),
+        null,
+        2
+      );
+      await adapter.write(to + '/' + TRASH_INDEX_NAME, text);
+    }
+    if (typeof adapter.rmdir === 'function') {
+      try {
+        await adapter.rmdir(from, true);
+      } catch (error) {
+        /* ignore */
+      }
+    }
+    return { ok: true, moved };
   }
 
   // 应用目录切换：迁移（可选）后锁定并只扫描新目录，清空选中文件与冲突状态
@@ -4180,6 +4853,7 @@ class XUSecretVault extends Plugin {
         const full = normalizeRelativePath(filePath);
         if (!full || seen.has(full)) continue;
         const base = full.slice(full.lastIndexOf('/') + 1);
+        if (this.isInternalPath(full)) continue;
         if (!/\.enc$/i.test(base) || CONFLICT_COPY_RE.test(base) || /\.bak$/i.test(base)) continue;
         if (/\.tmp-[0-9]{8}-[0-9]{6}-[A-Za-z0-9]{1,8}$/.test(base)) continue;
         let mtime = 0;
@@ -4655,6 +5329,247 @@ class XUSecretVault extends Plugin {
     }
   }
 
+  /* ---------------- 启动恢复：.bak 与回收站（0.6.0） ---------------- */
+
+  // 递归查找 <vault>.enc.bak；跳过插件内部目录
+  async findOrphanBackups() {
+    const adapter = this.app.vault.adapter;
+    const dir = this.getVaultDir();
+    const out = [];
+    const walk = async (relativeDir) => {
+      let listed = null;
+      try {
+        listed = await adapter.list(relativeDir);
+      } catch (error) {
+        return;
+      }
+      if (!listed) return;
+      for (const filePath of Array.isArray(listed.files) ? listed.files : []) {
+        const full = normalizeRelativePath(filePath);
+        if (this.isInternalPath(full)) continue;
+        const base = full.slice(full.lastIndexOf('/') + 1);
+        if (!/\.enc\.bak$/i.test(base)) continue;
+        const canonical = full.slice(0, full.length - 4);
+        let canonicalExists = false;
+        try {
+          canonicalExists = await adapter.exists(canonical);
+        } catch (error) {
+          canonicalExists = false;
+        }
+        out.push({
+          path: full,
+          canonical,
+          displayName: base.replace(/\.enc\.bak$/i, ''),
+          canonicalExists,
+        });
+      }
+      for (const folder of Array.isArray(listed.folders) ? listed.folders : []) {
+        if (this.isInternalPath(folder)) continue;
+        await walk(normalizeRelativePath(folder));
+      }
+    };
+    await walk(dir);
+    return out;
+  }
+
+  // 启动扫描：正式文件缺失则自动从 .bak 恢复；两者都在则交给用户选择
+  async recoverOrphanBackups() {
+    const adapter = this.app.vault.adapter;
+    let items = [];
+    try {
+      items = await this.findOrphanBackups();
+    } catch (error) {
+      return;
+    }
+    if (!items.length) return;
+    const missing = items.filter((item) => !item.canonicalExists);
+    let restored = 0;
+    for (const item of missing) {
+      try {
+        await adapter.rename(item.path, item.canonical);
+        restored += 1;
+      } catch (error) {
+        console.error('[' + PLUGIN_ID + '] restore .bak failed:', item.path, error);
+      }
+    }
+    if (restored) {
+      new Notice(this.t('notice_bak_restored', { count: restored }), 8000);
+      if (this.isUnlocked()) this.lock();
+    }
+    const pending = items.filter((item) => item.canonicalExists);
+    this.orphanBackups = pending;
+    if (pending.length) {
+      new Notice(this.t('notice_bak_pending', { count: pending.length }), 10000);
+      new OrphanBackupModal(this.app, this, pending).open();
+    }
+  }
+
+  async restoreOrphanBackup(item) {
+    const adapter = this.app.vault.adapter;
+    try {
+      if (await adapter.exists(item.canonical)) await adapter.remove(item.canonical);
+      await adapter.rename(item.path, item.canonical);
+      this.orphanBackups = this.orphanBackups.filter((entry) => entry.path !== item.path);
+      if (this.isUnlocked()) this.lock();
+      await this.scanVaultFiles();
+      this.refreshViews();
+      return true;
+    } catch (error) {
+      console.error('[' + PLUGIN_ID + '] restore .bak failed:', item.path, error);
+      return false;
+    }
+  }
+
+  async deleteOrphanBackup(item) {
+    try {
+      await this.app.vault.adapter.remove(item.path);
+      this.orphanBackups = this.orphanBackups.filter((entry) => entry.path !== item.path);
+      return true;
+    } catch (error) {
+      console.error('[' + PLUGIN_ID + '] delete .bak failed:', item.path, error);
+      return false;
+    }
+  }
+
+  // 回收站索引 v1：只记录原路径、回收路径、删除时间与显示名，不含任何内容
+  async readTrashIndex() {
+    const adapter = this.app.vault.adapter;
+    const empty = { version: TRASH_INDEX_VERSION, entries: [] };
+    try {
+      if (!(await adapter.exists(this.trashIndexPath()))) return empty;
+      const data = JSON.parse(await adapter.read(this.trashIndexPath()));
+      if (!data || data.version !== TRASH_INDEX_VERSION || !Array.isArray(data.entries)) return empty;
+      return data;
+    } catch (error) {
+      return empty;
+    }
+  }
+
+  async writeTrashIndex(index) {
+    const adapter = this.app.vault.adapter;
+    await this.ensureParentDir(this.trashIndexPath());
+    const payload = Object.assign({ version: TRASH_INDEX_VERSION }, index, {
+      updatedAt: new Date().toISOString(),
+    });
+    const text = JSON.stringify(payload, null, 2);
+    await adapter.write(this.trashIndexPath(), text);
+    const readBack = await adapter.read(this.trashIndexPath());
+    if (readBack !== text) throw new Error(this.t('err_write_verify'));
+  }
+
+  // 删除前先把密文复制进回收站并读回校验；失败则中止删除
+  async moveToTrash(path) {
+    const adapter = this.app.vault.adapter;
+    const text = await adapter.read(path);
+    const id = this.batchJournalId();
+    const trashPath = this.trashDirPath() + '/' + id + '.enc';
+    await this.ensureParentDir(trashPath);
+    await adapter.write(trashPath, text);
+    const readBack = await adapter.read(trashPath);
+    if (readBack !== text) {
+      try {
+        await adapter.remove(trashPath);
+      } catch (error) {
+        /* ignore */
+      }
+      throw new Error(this.t('err_trash_failed'));
+    }
+    const index = await this.readTrashIndex();
+    const name = path.slice(path.lastIndexOf('/') + 1).replace(/\.enc$/i, '');
+    const entry = {
+      id,
+      originalPath: path,
+      trashPath,
+      deletedAt: new Date().toISOString(),
+      displayName: name,
+    };
+    index.entries.unshift(entry);
+    try {
+      await this.writeTrashIndex(index);
+    } catch (error) {
+      try {
+        await adapter.remove(trashPath);
+      } catch (cleanupError) {
+        /* ignore */
+      }
+      throw error;
+    }
+    return entry;
+  }
+
+  async discardTrashEntry(entry) {
+    const adapter = this.app.vault.adapter;
+    if (entry && entry.trashPath) {
+      try {
+        if (await adapter.exists(entry.trashPath)) await adapter.remove(entry.trashPath);
+      } catch (error) {
+        /* ignore */
+      }
+    }
+    const index = await this.readTrashIndex();
+    index.entries = index.entries.filter((item) => !entry || item.id !== entry.id);
+    try {
+      await this.writeTrashIndex(index);
+    } catch (error) {
+      /* ignore */
+    }
+  }
+
+  async restoreTrashEntry(entry) {
+    const adapter = this.app.vault.adapter;
+    if (!entry || !entry.originalPath || !entry.trashPath) return { ok: false, reason: 'failed' };
+    try {
+      if (await adapter.exists(entry.originalPath)) return { ok: false, reason: 'exists' };
+      const text = await adapter.read(entry.trashPath);
+      await this.atomicRestoreText(entry.originalPath, text);
+    } catch (error) {
+      console.error('[' + PLUGIN_ID + '] trash restore failed:', entry, error);
+      return { ok: false, reason: 'failed' };
+    }
+    const index = await this.readTrashIndex();
+    index.entries = index.entries.filter((item) => item.id !== entry.id);
+    try {
+      await this.writeTrashIndex(index);
+      await adapter.remove(entry.trashPath);
+    } catch (error) {
+      console.error('[' + PLUGIN_ID + '] trash index update failed:', error);
+    }
+    await this.scanVaultFiles();
+    this.refreshViews();
+    return { ok: true };
+  }
+
+  async purgeTrashEntry(entry) {
+    const adapter = this.app.vault.adapter;
+    if (!entry) return false;
+    try {
+      if (await adapter.exists(entry.trashPath)) await adapter.remove(entry.trashPath);
+    } catch (error) {
+      return false;
+    }
+    const index = await this.readTrashIndex();
+    index.entries = index.entries.filter((item) => item.id !== entry.id);
+    try {
+      await this.writeTrashIndex(index);
+    } catch (error) {
+      return false;
+    }
+    return true;
+  }
+
+  async emptyTrash() {
+    const adapter = this.app.vault.adapter;
+    const index = await this.readTrashIndex();
+    for (const entry of index.entries) {
+      try {
+        if (entry.trashPath && (await adapter.exists(entry.trashPath))) await adapter.remove(entry.trashPath);
+      } catch (error) {
+        /* ignore */
+      }
+    }
+    await this.writeTrashIndex({ version: TRASH_INDEX_VERSION, entries: [] });
+  }
+
   conflictError() {
     const error = new Error('xsv-conflict');
     error.code = 'xsv-conflict';
@@ -4681,7 +5596,7 @@ class XUSecretVault extends Plugin {
     const envelope = await this.buildV3Envelope(nextNotes, ctx);
     const verifyKey = ctx.rawDek;
     const text = JSON.stringify(envelope, null, 2);
-    if (utf8Encode(text).length > MAX_VAULT_BYTES) throw new Error(this.t('err_vault_too_large'));
+    if (utf8Encode(text).length > MAX_VAULT_BYTES) throw new Error(this.t('err_vault_write_too_large'));
     await this.verifyEnvelopeText(text, verifyKey, nextNotes);
     await this.ensureParentDir(path);
 
@@ -5007,6 +5922,297 @@ class XUSecretVault extends Plugin {
     }
   }
 
+  /* ---------------- 批量改密日志（崩溃恢复，journal v1） ---------------- */
+
+  batchJournalId() {
+    return Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+  }
+
+  // 日志只记录路径、状态与时间，绝不记录密码、密钥或明文
+  async writeBatchJournal(journal) {
+    const adapter = this.app.vault.adapter;
+    const path = this.batchJournalPath();
+    await this.ensureParentDir(path);
+    const payload = Object.assign({ version: BATCH_JOURNAL_VERSION }, journal, {
+      updatedAt: new Date().toISOString(),
+    });
+    const text = JSON.stringify(payload, null, 2);
+    await adapter.write(path, text);
+    const readBack = await adapter.read(path);
+    if (readBack !== text) throw new Error(this.t('err_write_verify'));
+  }
+
+  async readBatchJournal() {
+    const adapter = this.app.vault.adapter;
+    const path = this.batchJournalPath();
+    try {
+      if (!(await adapter.exists(path))) return null;
+      const data = JSON.parse(await adapter.read(path));
+      if (!data || data.version !== BATCH_JOURNAL_VERSION) return null;
+      return data;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  async removeDirQuiet(dir) {
+    const adapter = this.app.vault.adapter;
+    let listed = null;
+    try {
+      listed = await adapter.list(dir);
+    } catch (error) {
+      return;
+    }
+    if (!listed) return;
+    for (const file of Array.isArray(listed.files) ? listed.files : []) {
+      try {
+        await adapter.remove(file);
+      } catch (error) {
+        /* ignore */
+      }
+    }
+    for (const folder of Array.isArray(listed.folders) ? listed.folders : []) {
+      await this.removeDirQuiet(folder);
+    }
+    if (typeof adapter.rmdir === 'function') {
+      try {
+        await adapter.rmdir(dir, true);
+      } catch (error) {
+        /* ignore */
+      }
+    }
+  }
+
+  async removeBatchJournalAndBackups(journal) {
+    const adapter = this.app.vault.adapter;
+    try {
+      if (await adapter.exists(this.batchJournalPath())) await adapter.remove(this.batchJournalPath());
+    } catch (error) {
+      /* ignore */
+    }
+    const backupDir = journal && journal.backupDir ? journal.backupDir : '';
+    if (backupDir) await this.removeDirQuiet(backupDir);
+  }
+
+  // 开工前逐文件复制旧密文到备份目录，并读回逐字节校验；任一失败即整体放弃
+  async createBatchBackup(id, paths) {
+    const adapter = this.app.vault.adapter;
+    const dir = this.getVaultDir();
+    const backupDir = this.batchBackupDir(id);
+    const targets = [];
+    try {
+      for (const path of paths) {
+        const relative =
+          dir && path.indexOf(dir + '/') === 0 ? path.slice(dir.length + 1) : path;
+        const backupPath = backupDir + '/' + relative;
+        await this.ensureParentDir(backupPath);
+        const text = await adapter.read(path);
+        await adapter.write(backupPath, text);
+        const readBack = await adapter.read(backupPath);
+        if (readBack !== text) throw new Error(this.t('err_write_verify'));
+        targets.push({ path, backupPath });
+      }
+      return targets;
+    } catch (error) {
+      await this.removeDirQuiet(backupDir);
+      throw error;
+    }
+  }
+
+  // 没有日志对应的备份目录只可能是「建备份途中崩溃」的残留：超过 1 小时才清理
+  async cleanupOrphanBatchBackups(activeBackupDir) {
+    const adapter = this.app.vault.adapter;
+    const dir = this.getVaultDir();
+    let listed = null;
+    try {
+      listed = await adapter.list(dir);
+    } catch (error) {
+      return;
+    }
+    if (!listed) return;
+    const now = Date.now();
+    for (const folder of Array.isArray(listed.folders) ? listed.folders : []) {
+      const base = String(folder).slice(String(folder).lastIndexOf('/') + 1);
+      if (base.indexOf(BATCH_BACKUP_PREFIX) !== 0) continue;
+      if (activeBackupDir && normalizeRelativePath(folder) === normalizeRelativePath(activeBackupDir)) continue;
+      let mtime = 0;
+      try {
+        const stat = typeof adapter.stat === 'function' ? await adapter.stat(folder) : null;
+        if (stat && stat.mtime) mtime = new Date(stat.mtime).getTime() || 0;
+      } catch (error) {
+        mtime = 0;
+      }
+      // 空目录可以立即清理；非空目录只在超过 1 小时后清理，避免误删另一个实例的备份
+      let empty = false;
+      try {
+        const inner = await adapter.list(folder);
+        empty =
+          !!inner &&
+          !(Array.isArray(inner.files) ? inner.files.length : 0) &&
+          !(Array.isArray(inner.folders) ? inner.folders.length : 0);
+      } catch (error) {
+        empty = false;
+      }
+      if (!empty) {
+        // 非空目录必须有可信的旧时间戳才清理，避免误删另一实例正在写的备份
+        if (!mtime || now - mtime < 3600000) continue;
+      }
+      await this.removeDirQuiet(folder);
+    }
+  }
+
+  async detectPendingBatchRecovery() {
+    const journal = await this.readBatchJournal();
+    if (!journal) {
+      this.pendingBatch = null;
+      await this.cleanupOrphanBatchBackups('');
+      return;
+    }
+    if (journal.status === 'completed') {
+      await this.removeBatchJournalAndBackups(journal);
+      this.pendingBatch = null;
+      return;
+    }
+    if (!Array.isArray(journal.targets) || !journal.targets.length) return;
+    this.pendingBatch = journal;
+    new Notice(this.t('notice_batch_recovery_found'), 10000);
+    new BatchRecoveryModal(this.app, this, journal).open();
+  }
+
+  // 回滚：把日志里的全部目标恢复为开工前的备份字节（旧密码）
+  async rollbackPendingBatch(journal, onProgress) {
+    const adapter = this.app.vault.adapter;
+    const targets = Array.isArray(journal.targets) ? journal.targets : [];
+    let count = 0;
+    let failed = 0;
+    const failedPaths = [];
+    for (let index = 0; index < targets.length; index += 1) {
+      const item = targets[index];
+      try {
+        if (!item.backupPath || !(await adapter.exists(item.backupPath))) {
+          failed += 1;
+          failedPaths.push(item.path);
+        } else {
+          const text = await adapter.read(item.backupPath);
+          await this.atomicRestoreText(item.path, text);
+          count += 1;
+        }
+      } catch (error) {
+        failed += 1;
+        failedPaths.push(item.path);
+        console.error('[' + PLUGIN_ID + '] batch rollback failed:', item.path, error);
+      }
+      if (typeof onProgress === 'function') onProgress(index + 1, targets.length);
+    }
+    if (!failed) {
+      await this.removeBatchJournalAndBackups(journal);
+      this.pendingBatch = null;
+      if (this.isUnlocked()) this.lock();
+      await this.scanVaultFiles();
+      this.refreshViews();
+    } else {
+      journal.status = 'rolling-back';
+      journal.completed = failedPaths;
+      try {
+        await this.writeBatchJournal(journal);
+      } catch (error) {
+        /* ignore */
+      }
+    }
+    return { count, failed };
+  }
+
+  // 继续：逐个探测，能用新密码解开就跳过；否则用旧密码解开并按原模式改写成新密码
+  async continuePendingBatch(journal, oldPassword, newPassword, onProgress) {
+    const oldNormalized = normalizePassword(oldPassword);
+    const newNormalized = normalizePassword(newPassword);
+    if (!oldNormalized) throw new Error(this.t('err_old_password_wrong'));
+    if (!newNormalized) throw new Error(this.t('err_password_required'));
+    const adapter = this.app.vault.adapter;
+    const cryptoObj = this.requireCrypto();
+    const targets = Array.isArray(journal.targets) ? journal.targets : [];
+    const mode = journal.mode === 'full' ? 'full' : 'quick';
+    // 先只读探测：任何一个文件新旧密码都打不开就整体中止，避免越改越乱
+    const plan = [];
+    for (const item of targets) {
+      const text = await adapter.read(item.path);
+      const envelope = this.parseEnvelope(text);
+      let session = null;
+      let alreadyNew = false;
+      try {
+        await this.openV3SessionFromEnvelope(envelope, newNormalized);
+        alreadyNew = true;
+      } catch (error) {
+        alreadyNew = false;
+      }
+      if (!alreadyNew) {
+        try {
+          session = await this.openV3SessionFromEnvelope(envelope, oldNormalized);
+        } catch (error) {
+          throw new Error(
+            this.t('err_batch_recovery_ambiguous', {
+              name: item.path.slice(item.path.lastIndexOf('/') + 1),
+            })
+          );
+        }
+      }
+      plan.push({ item, envelope, session, alreadyNew });
+    }
+    const completed = [];
+    let done = 0;
+    try {
+      for (const entry of plan) {
+        const item = entry.item;
+        if (!entry.alreadyNew) {
+          const newSalt = randomBytes(cryptoObj, SALT_BYTES);
+          const newKek = await this.deriveKey(newNormalized, newSalt, KDF_ITERATIONS);
+          const nextDek = mode === 'full' ? randomBytes(cryptoObj, DEK_BYTES) : entry.session.rawDek;
+          const ctx = {
+            rawDek: nextDek,
+            kek: newKek,
+            salt: newSalt,
+            iterations: KDF_ITERATIONS,
+            fileId: entry.session.fileId,
+            rawMasterKey: entry.session.rawMasterKey,
+            recovery: entry.session.recovery,
+            recoveryCode: entry.session.recoveryCode,
+          };
+          if (mode !== 'full') {
+            ctx.payloadReuse = {
+              iv: String(entry.envelope.cipher.iv),
+              payload: String(entry.envelope.payload),
+            };
+          }
+          await this.writeEnvelope(entry.session.data.notes, item.path, false, {
+            generation: this.sessionGeneration,
+            v3Ctx: ctx,
+          });
+        }
+        completed.push(item.path);
+        done += 1;
+        journal.completed = completed.slice();
+        await this.writeBatchJournal(journal);
+        if (typeof onProgress === 'function') onProgress(done, targets.length);
+      }
+      journal.status = 'completed';
+      await this.writeBatchJournal(journal);
+      await this.removeBatchJournalAndBackups(journal);
+      this.pendingBatch = null;
+      if (this.isUnlocked()) this.lock();
+      await this.scanVaultFiles();
+      this.refreshViews();
+      return { ok: true, done, total: targets.length };
+    } catch (error) {
+      journal.completed = completed.slice();
+      try {
+        await this.writeBatchJournal(journal);
+      } catch (journalError) {
+        /* ignore */
+      }
+      throw error;
+    }
+  }
+
   // 通用批量任务：进度 N/M、锁定/挂起中断、任一失败整批回滚
   async runBatchFileJob(kind, job, options) {
     const opts = options || {};
@@ -5042,7 +6248,24 @@ class XUSecretVault extends Plugin {
       const result = await this.enqueueWrite(async () => {
         const snapshots = new Map();
         const completed = [];
+        // 0.6.0：仅改密批量任务落盘日志；先备份全部旧密文，再开始改动
+        let journal = null;
         try {
+          if (opts.journal) {
+            const id = this.batchJournalId();
+            const targets = await this.createBatchBackup(id, paths);
+            journal = {
+              id,
+              kind: opts.journal.kind || kind,
+              mode: opts.journal.mode || '',
+              status: 'running',
+              backupDir: this.batchBackupDir(id),
+              targets,
+              completed: [],
+              createdAt: new Date().toISOString(),
+            };
+            await this.writeBatchJournal(journal);
+          }
           for (const path of paths) {
             if (
               this.batchAbortRequested ||
@@ -5074,6 +6297,10 @@ class XUSecretVault extends Plugin {
             });
             completed.push(path);
             this.batch.completed = completed.slice();
+            if (journal) {
+              journal.completed = completed.slice();
+              await this.writeBatchJournal(journal);
+            }
             this.batch.current += 1;
             this.batch.path = path;
             this.refreshViews();
@@ -5084,6 +6311,13 @@ class XUSecretVault extends Plugin {
                 /* ignore progress callback errors */
               }
             }
+          }
+          if (journal) {
+            // 全部成功：先标记 completed，再清理备份与日志；即使清理失败，下次启动也会收尾
+            journal.status = 'completed';
+            await this.writeBatchJournal(journal);
+            await this.removeBatchJournalAndBackups(journal);
+            journal = null;
           }
           this.lastBatchResult = { kind, ok: true, completed: completed.slice(), rolledBack: [], rollbackErrors: [] };
           return { ok: true, completed, snapshots };
@@ -5096,6 +6330,25 @@ class XUSecretVault extends Plugin {
             } catch (rollbackError) {
               rollbackErrors.push(path);
               console.error('[' + PLUGIN_ID + '] batch rollback failed:', path, rollbackError);
+            }
+          }
+          if (journal) {
+            if (!rollbackErrors.length) {
+              // 进程内回滚完整：日志与备份一并清理
+              try {
+                await this.removeBatchJournalAndBackups(journal);
+              } catch (cleanupError) {
+                console.error('[' + PLUGIN_ID + '] batch journal cleanup failed:', cleanupError);
+              }
+            } else {
+              // 回滚失败：保留日志与备份，启动时提供继续 / 重试回滚
+              journal.status = 'rolling-back';
+              journal.completed = rollbackErrors.slice();
+              try {
+                await this.writeBatchJournal(journal);
+              } catch (writeError) {
+                console.error('[' + PLUGIN_ID + '] batch journal write failed:', writeError);
+              }
             }
           }
           this.lastBatchResult = {
@@ -5224,7 +6477,7 @@ class XUSecretVault extends Plugin {
         notes: payload.notes,
         ctx,
       };
-    }, { onProgress: opts.onProgress });
+    }, { onProgress: opts.onProgress, journal: { kind: 'change-password', mode } });
 
     this.sessionPassword = newNormalized;
     const currentPath = this.selectedFilePath ? this.normalizeVaultPath(this.selectedFilePath) : '';
@@ -5929,9 +7182,18 @@ class XUSecretVault extends Plugin {
       : '';
     const result = await this.enqueueWrite(async () => {
       if (generation !== this.sessionGeneration || !this.sessionKey) return { ok: false, reason: 'discarded' };
+      // 0.6.0：先复制密文进回收站并校验，复制失败则中止删除
+      let trashEntry = null;
+      try {
+        trashEntry = await this.moveToTrash(target);
+      } catch (error) {
+        console.error('[' + PLUGIN_ID + '] move to trash failed:', error);
+        return { ok: false, reason: 'trash' };
+      }
       try {
         await this.app.vault.adapter.remove(target);
       } catch (error) {
+        await this.discardTrashEntry(trashEntry);
         return { ok: false, reason: 'failed' };
       }
       this.fileSessions.delete(target);
@@ -5968,6 +7230,8 @@ class XUSecretVault extends Plugin {
       } catch (error) {
         /* ignore */
       }
+    } else if (result && result.reason === 'trash') {
+      new Notice(this.t('err_trash_failed'), 6000);
     }
     return result || { ok: false, reason: 'failed' };
   }
@@ -5990,6 +7254,7 @@ class XUSecretVault extends Plugin {
     const opts = options || {};
     const cryptoObj = this.requireCrypto();
     const normalized = normalizePassword(password);
+    if (!normalized) throw new Error(this.t('err_password_required'));
     const questions = Array.isArray(opts.questions) ? opts.questions.map(normalizeQuestionText) : [];
     const answers = Array.isArray(opts.answers) ? opts.answers : [];
     if (questions.length) {
@@ -6312,8 +7577,11 @@ class XUSecretVault extends Plugin {
       if (generation !== this.sessionGeneration) return false;
       this.registerUnlockFailure();
       const seconds = this.getUnlockWaitSeconds();
+      // 第一次输错显示「验证失败」，只有确实进入退避后才提示次数过多
       this.lastReverifyError =
-        seconds > 0 ? this.t('err_unlock_backoff', { seconds }) : this.t('notice_reverify_failed');
+        this.failureCount > 1 && seconds > 0
+          ? this.t('err_unlock_backoff', { seconds })
+          : this.t('notice_reverify_failed');
       return false;
     }
   }

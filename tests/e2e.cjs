@@ -985,7 +985,9 @@ try {
   // 批量进行中锁定：安全中断 + 回滚已完成文件
   const interruptedBefore = bytesMap();
   let hookWrites = 0;
-  writeHook = () => {
+  writeHook = (filePath) => {
+    // 0.6.0：日志/备份/回收站等内部写入不计入「用户文件写入」
+    if (plugin.isInternalPath(filePath)) return;
     hookWrites += 1;
     if (hookWrites === 2) {
       writeHook = null;
@@ -3056,7 +3058,10 @@ try {
 
   const dirBefore = plugin.getVaultDir();
   const encBefore = Array.from(fileStore.keys()).filter(
-    (key) => key.indexOf('xu-secrets/') === 0 && /\.enc$/i.test(key)
+    (key) =>
+      key.indexOf('xu-secrets/') === 0 &&
+      /\.enc$/i.test(key) &&
+      key.indexOf('/.xsv-') < 0
   );
   const storeSizeBefore = fileStore.size;
   notices.length = 0;
@@ -3167,6 +3172,182 @@ try {
     textOf(resetHost).indexOf(plugin.t('setting_vault_directory_current', { path: 'xu-secrets' })) >= 0,
     '重置后当前目录提示同步更新'
   );
+
+  // 0.6.0：回收站 / .bak 自动恢复 / 批量改密日志
+  const trashTarget = 'xu-secrets/回收站测试.enc';
+  fileStore.set(trashTarget, 'TRASH-CIPHERTEXT-ONLY');
+  const trashEntry = await plugin.moveToTrash(trashTarget);
+  ok(
+    fileStore.has(trashEntry.trashPath) && fileStore.get(trashEntry.trashPath) === 'TRASH-CIPHERTEXT-ONLY',
+    '删除前密文已复制进回收站'
+  );
+  await plugin.app.vault.adapter.remove(trashTarget);
+  const trashIndex = await plugin.readTrashIndex();
+  ok(trashIndex.version === 1 && trashIndex.entries.length === 1, '回收站索引 v1 记录条目');
+  ok(
+    (await plugin.restoreTrashEntry(trashEntry)).ok &&
+      fileStore.get(trashTarget) === 'TRASH-CIPHERTEXT-ONLY',
+    '从回收站恢复原文件'
+  );
+  const trashEntry2 = await plugin.moveToTrash(trashTarget);
+  await plugin.app.vault.adapter.remove(trashTarget);
+  ok(await plugin.purgeTrashEntry(trashEntry2), '回收站条目可永久删除');
+  ok(!fileStore.has(trashEntry2.trashPath), '永久删除后回收站密文消失');
+  await plugin.emptyTrash();
+  ok((await plugin.readTrashIndex()).entries.length === 0, '清空回收站');
+
+  const orphanBak = 'xu-secrets/恢复测试.enc.bak';
+  fileStore.set(orphanBak, 'OLD-CIPHERTEXT');
+  await plugin.recoverOrphanBackups();
+  ok(
+    fileStore.get('xu-secrets/恢复测试.enc') === 'OLD-CIPHERTEXT' && !fileStore.has(orphanBak),
+    '正式文件缺失时自动从 .bak 恢复'
+  );
+
+  // 模拟强杀后的「继续」：用落盘日志 + 备份把 3 个文件统一为新密码
+  plugin.settings.vaultDir = 'crashtest';
+  plugin.settings.selectedFile = '';
+  plugin.selectedFilePath = '';
+  plugin.vaultState = 'absent';
+  plugin.lock();
+  const crashOld = 'test-crash-old-***';
+  const crashNew = 'test-crash-new-***';
+  await plugin.createVault(crashOld);
+  await plugin.createVaultFile('b', '');
+  await plugin.createVaultFile('c', '');
+  const crashPaths = plugin.batchTargetFiles().slice().sort();
+  ok(crashPaths.length === 3, '崩溃恢复测试准备三个文件');
+  const crashId = plugin.batchJournalId();
+  const crashTargets = await plugin.createBatchBackup(crashId, crashPaths);
+  const crashJournal = {
+    id: crashId,
+    kind: 'change-password',
+    mode: 'quick',
+    status: 'running',
+    backupDir: plugin.batchBackupDir(crashId),
+    targets: crashTargets,
+    completed: [],
+    createdAt: new Date().toISOString(),
+  };
+  await plugin.writeBatchJournal(crashJournal);
+  const toNewPassword = async (path) => {
+    const envelope = plugin.parseEnvelope(fileStore.get(path));
+    const session = await plugin.openV3SessionFromEnvelope(envelope, crashOld);
+    const cryptoObj = plugin.requireCrypto();
+    const salt = cryptoObj.getRandomValues(new Uint8Array(16));
+    const kek = await plugin.deriveKey(crashNew, salt, 600000);
+    await plugin.writeEnvelope(session.data.notes, path, false, {
+      generation: plugin.sessionGeneration,
+      v3Ctx: {
+        rawDek: session.rawDek,
+        kek,
+        salt,
+        iterations: 600000,
+        fileId: session.fileId,
+        rawMasterKey: session.rawMasterKey,
+        recovery: session.recovery,
+        recoveryCode: session.recoveryCode,
+        payloadReuse: { iv: envelope.cipher.iv, payload: envelope.payload },
+      },
+    });
+  };
+  for (const path of crashPaths.slice(0, 2)) await toNewPassword(path);
+  crashJournal.completed = crashPaths.slice(0, 2);
+  await plugin.writeBatchJournal(crashJournal);
+  plugin.lock();
+  await plugin.detectPendingBatchRecovery();
+  ok(plugin.pendingBatch && plugin.pendingBatch.id === crashId, '启动检测到未完成的批量改密');
+  const resume = await plugin.continuePendingBatch(plugin.pendingBatch, crashOld, crashNew);
+  ok(resume.ok && resume.done === 3, '继续完成改密处理全部文件');
+  let allNew = true;
+  let anyOld = false;
+  for (const path of crashPaths) {
+    const envelope = plugin.parseEnvelope(fileStore.get(path));
+    try {
+      await plugin.openV3SessionFromEnvelope(envelope, crashNew);
+    } catch (error) {
+      allNew = false;
+    }
+    try {
+      await plugin.openV3SessionFromEnvelope(envelope, crashOld);
+      anyOld = true;
+    } catch (error) {
+      /* expected */
+    }
+  }
+  ok(allNew && !anyOld, '继续后全部文件统一为新密码');
+  ok(
+    !fileStore.has(plugin.batchJournalPath()) &&
+      !Array.from(fileStore.keys()).some((key) => key.indexOf(plugin.batchBackupDir(crashId) + '/') === 0),
+    '继续成功后日志与备份被清理'
+  );
+
+  // 模拟强杀后的「回滚」：全部恢复为旧密码
+  plugin.settings.vaultDir = 'crashrollback';
+  plugin.settings.selectedFile = '';
+  plugin.selectedFilePath = '';
+  plugin.vaultState = 'absent';
+  plugin.lock();
+  const rollbackOld = 'test-rollback-old-***';
+  const rollbackNew = 'test-rollback-new-***';
+  await plugin.createVault(rollbackOld);
+  await plugin.createVaultFile('b', '');
+  const rollbackPaths = plugin.batchTargetFiles().slice().sort();
+  const rollbackId = plugin.batchJournalId();
+  const rollbackTargets = await plugin.createBatchBackup(rollbackId, rollbackPaths);
+  const rollbackJournal = {
+    id: rollbackId,
+    kind: 'change-password',
+    mode: 'quick',
+    status: 'running',
+    backupDir: plugin.batchBackupDir(rollbackId),
+    targets: rollbackTargets,
+    completed: [],
+    createdAt: new Date().toISOString(),
+  };
+  await plugin.writeBatchJournal(rollbackJournal);
+  const firstEnvelope = plugin.parseEnvelope(fileStore.get(rollbackPaths[0]));
+  const firstSession = await plugin.openV3SessionFromEnvelope(firstEnvelope, rollbackOld);
+  const rollbackCrypto = plugin.requireCrypto();
+  const rollbackSalt = rollbackCrypto.getRandomValues(new Uint8Array(16));
+  const rollbackKek = await plugin.deriveKey(rollbackNew, rollbackSalt, 600000);
+  await plugin.writeEnvelope(firstSession.data.notes, rollbackPaths[0], false, {
+    generation: plugin.sessionGeneration,
+    v3Ctx: {
+      rawDek: firstSession.rawDek,
+      kek: rollbackKek,
+      salt: rollbackSalt,
+      iterations: 600000,
+      fileId: firstSession.fileId,
+      rawMasterKey: firstSession.rawMasterKey,
+      recovery: firstSession.recovery,
+      recoveryCode: firstSession.recoveryCode,
+      payloadReuse: { iv: firstEnvelope.cipher.iv, payload: firstEnvelope.payload },
+    },
+  });
+  rollbackJournal.completed = [rollbackPaths[0]];
+  await plugin.writeBatchJournal(rollbackJournal);
+  plugin.lock();
+  const rolledBack = await plugin.rollbackPendingBatch(rollbackJournal);
+  ok(rolledBack.failed === 0 && rolledBack.count === rollbackPaths.length, '回滚恢复全部备份文件');
+  let rollbackOldOk = true;
+  let rollbackNewOk = false;
+  for (const path of rollbackPaths) {
+    const envelope = plugin.parseEnvelope(fileStore.get(path));
+    try {
+      await plugin.openV3SessionFromEnvelope(envelope, rollbackOld);
+    } catch (error) {
+      rollbackOldOk = false;
+    }
+    try {
+      await plugin.openV3SessionFromEnvelope(envelope, rollbackNew);
+      rollbackNewOk = true;
+    } catch (error) {
+      /* expected */
+    }
+  }
+  ok(rollbackOldOk && !rollbackNewOk, '回滚后全部文件恢复为旧密码');
+  ok(!fileStore.has(plugin.batchJournalPath()), '回滚成功后日志被清理');
 
   plugin.lock();
   console.log('ASSERTIONS=' + assertions + '  FAILURES=' + failures.length);
